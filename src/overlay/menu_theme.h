@@ -141,7 +141,7 @@ inline bool Slider(const char* label, T* value, T lo, T hi, const char* format) 
     return changed;
 }
 
-enum class Icon { Eye, Target, Skins, Settings };
+enum class Icon { Eye, Target, Skins, Settings, Console };
 inline void DrawIcon(ImDrawList* dl, ImVec2 p, Icon icon, ImU32 color) {
     const float t = 1.5f;
     if (icon == Icon::Eye) {
@@ -159,6 +159,11 @@ inline void DrawIcon(ImDrawList* dl, ImVec2 p, Icon icon, ImU32 color) {
                           {p.x+3,p.y+6},{p.x+3,p.y-1},{p.x+5,p.y},{p.x+7,p.y-3},{p.x+3,p.y-6},
                           {p.x+1,p.y-4},{p.x-1,p.y-4}};
         dl->AddPolyline(points,12,color,t,ImDrawFlags_Closed);
+    } else if (icon == Icon::Console) {
+        dl->AddRect(ImVec2(p.x-8,p.y-6),ImVec2(p.x+8,p.y+6),color,3.f,0,t);
+        dl->AddLine(ImVec2(p.x-5,p.y-2.8f),ImVec2(p.x-2,p.y),color,1.4f);
+        dl->AddLine(ImVec2(p.x-2,p.y),ImVec2(p.x-5,p.y+2.8f),color,1.4f);
+        dl->AddLine(ImVec2(p.x+0.6f,p.y+2.8f),ImVec2(p.x+5,p.y+2.8f),color,1.4f);
     } else {
         dl->AddCircle(p,4,color,20,t);
         for (int i=0;i<8;++i) {

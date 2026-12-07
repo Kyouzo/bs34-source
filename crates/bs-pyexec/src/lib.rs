@@ -1,8 +1,19 @@
 //! Python bridge for BloodStrike 34.
 //!
 //! Injected by `bs_loader` before the overlay. Waits for the game's Python
-//! runtime, imports the story-tick module, then polls `pyexec\cmd.py` and
-//! executes it inside the game's interpreter with the GIL held.
+//! runtime, imports the story-tick module, then polls two script channels and
+//! executes them inside the game's own interpreter with the GIL held:
+//!
+//! * `pyexec\cmd.py`     -> `pyexec\out.txt`     (legacy, append-only, tools)
+//! * `pyexec\gui_cmd.py` -> `pyexec\gui_out.txt` (overlay Python tab, truncate)
+//!
+//! Both channels run through `PyRun_SimpleStringFlags`, which executes in
+//! `__main__.__dict__`. That dict is resolved once (`PyImport_AddModuleRef` +
+//! `PyModule_GetDict`) and kept for the life of the process, so every run sees
+//! the same globals and nothing has to be re-derived per script.
+//!
+//! Every address is resolved from a byte signature at runtime. `bridge.ini`
+//! (written by `bs_loader --py-offsets`) only overrides.
 
 #![allow(non_snake_case)]
 
@@ -18,6 +29,8 @@ const TARGET: &str = "BloodStrike.exe";
 type PyGilEnsureFn = unsafe extern "C" fn() -> c_int;
 type PyGilReleaseFn = unsafe extern "C" fn(c_int);
 type PyRunSimpleStringFlagsFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> c_int;
+type PyImportAddModuleRefFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+type PyModuleGetDictFn = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
 
 static MODULE: AtomicUsize = AtomicUsize::new(0);
 
@@ -29,6 +42,35 @@ struct FileAttributeData {
     last_write_time: [u32; 2],
     size_high: u32,
     size_low: u32,
+}
+
+#[repr(C)]
+struct MemoryBasicInformation {
+    base_address: usize,
+    allocation_base: usize,
+    allocation_protect: u32,
+    _partition: u32,
+    region_size: usize,
+    state: u32,
+    protect: u32,
+    type_: u32,
+    _pad: u32,
+}
+
+impl MemoryBasicInformation {
+    const fn zeroed() -> Self {
+        Self {
+            base_address: 0,
+            allocation_base: 0,
+            allocation_protect: 0,
+            _partition: 0,
+            region_size: 0,
+            state: 0,
+            protect: 0,
+            type_: 0,
+            _pad: 0,
+        }
+    }
 }
 
 #[link(name = "kernel32")]
@@ -61,6 +103,8 @@ unsafe extern "system" {
         id: *mut u32,
     ) -> isize;
     fn DisableThreadLibraryCalls(module: isize) -> i32;
+    fn VirtualQuery(address: *const c_void, buffer: *mut MemoryBasicInformation, length: usize)
+    -> usize;
 }
 
 const INVALID_ATTRIBUTES: u32 = u32::MAX;
@@ -70,6 +114,10 @@ const CREATE_ALWAYS: u32 = 2;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 const GET_FILE_INFO_STANDARD: u32 = 0;
 const DLL_PROCESS_ATTACH: u32 = 1;
+
+const MEM_COMMIT: u32 = 0x1000;
+const PAGE_NOACCESS: u32 = 0x01;
+const PAGE_GUARD: u32 = 0x100;
 
 fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(std::iter::once(0)).collect()
@@ -136,12 +184,22 @@ fn append_log(root: &Path, message: &str) {
 
 const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
 
-/// Prologues of the three Python entry points. Signature-first: the RVAs move
-/// on every game build, the byte patterns do not.
+/// Prologues of every Python entry point the bridge calls. Signature-first: the
+/// RVAs move on every game build, the byte patterns do not.
 const SIG_GIL_ENSURE: &str =
     "48 89 5C 24 ? 57 48 83 EC ? 48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8B D8 48 85 C0 75";
 const SIG_GIL_RELEASE: &str = "48 89 5C 24 ? 57 48 83 EC ? 8B F9 48 8D 0D ? ? ? ? E8";
 const SIG_RUN_SIMPLE: &str = "48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC ? 48 8B F1 48 8B DA 48 8D 0D";
+/// `PyInterpreterState_Get` shares the same TLS prologue and only differs
+/// afterwards, so the pattern ends in `C3` on purpose.
+const SIG_TSTATE_GET: &str =
+    "8B 0D ? ? ? ? 65 48 8B 04 25 58 00 00 00 BA 10 01 00 00 48 8B 04 C8 48 8B 04 02 C3";
+const SIG_ADD_MODULE_REF: &str =
+    "40 53 48 83 EC 20 E8 ? ? ? ? 48 8B D8 48 85 C0 75 06 48 83 C4 20 5B C3 48 89 7C 24 30 E8";
+const SIG_MODULE_GET_DICT: &str =
+    "40 53 48 83 EC 20 48 8B D9 48 8D 15 ? ? ? ? 48 8B 49 08 48 3B CA 74 22 E8 ? ? ? ? 85 C0 75 19 BA 33 02 00 00";
+const SIG_ERR_PRINT: &str =
+    "48 8B C4 55 56 57 41 57 48 83 EC 68 48 8B E9 33 FF 48 8D 48 18 48 89 78 20 8B F7 44 8B FA E8";
 
 struct ImageSection {
     rva: usize,
@@ -266,28 +324,67 @@ fn to_utf8(text: &Path) -> String {
     text.to_string_lossy().into_owned()
 }
 
-fn build_runner(out: &Path, cmd: &Path) -> String {
+/// Source of the runner that `PyRun_SimpleStringFlags` executes in `__main__`.
+///
+/// `append` is the legacy channel (`out.txt` accumulates across runs); the GUI
+/// channel truncates so the overlay always reads one run. The `__BS_DONE__`
+/// marker carries the command file's first line back to the overlay, which uses
+/// it as a sequence token - that is how the tab knows the output it is looking
+/// at belongs to the script it just submitted, without trusting file clocks.
+///
+/// The GUI channel also emits `__BS_START__` before `exec`, flushed. A dump
+/// script runs for minutes, and the overlay cannot tell "still working" from
+/// "the bridge never woke up" by watching an empty file; the start marker is
+/// the difference. Line buffering (`buffering=1`) streams `print()` output so
+/// the tab shows progress instead of one silent blob at the end.
+fn build_runner(out: &Path, cmd: &Path, append: bool) -> String {
     let out = to_utf8(out).replace('\'', "\\'");
     let cmd = to_utf8(cmd).replace('\'', "\\'");
+    let mode = if append { "a" } else { "w" };
     let mut source = String::new();
-    source.push_str("import sys, traceback, time\n");
+    source.push_str("import sys as __bs_sys, traceback as __bs_tb\n");
     source.push_str(&format!(
-        "_out = open(r'{out}','a',encoding='utf-8',errors='replace')\n"
+        "__bs_out = open(r'{out}','{mode}',encoding='utf-8',errors='replace',buffering=1)\n"
     ));
-    source.push_str("sys.stdout = _out\n");
-    source.push_str("sys.stderr = _out\n");
+    source.push_str("__bs_src = None\n");
     source.push_str("try:\n");
     source.push_str(&format!(
-        "    _src = open(r'{cmd}','r',encoding='utf-8').read()\n"
+        "    with open(r'{cmd}','r',encoding='utf-8',errors='replace') as __bs_f:\n"
     ));
-    source.push_str(&format!(
-        "    exec(compile(_src, r'{cmd}', 'exec'), {{'__name__':'__main__','__file__':r'{cmd}'}})\n"
-    ));
+    source.push_str("        __bs_src = __bs_f.read()\n");
     source.push_str("except BaseException:\n");
-    source.push_str("    traceback.print_exc()\n");
-    source.push_str("_out.write('=== done %s ===\\n' % time.strftime('%H:%M:%S'))\n");
-    source.push_str("_out.flush()\n");
-    source.push_str("_out.close()\n");
+    source.push_str("    __bs_tb.print_exc(file=__bs_out)\n");
+    source.push_str("if __bs_src is not None:\n");
+    // `__main__.__dict__` has no `__file__` when the game runs embedded, and
+    // cmd.py derives BASE from it. Without this it falls back to os.getcwd()
+    // (the game's Binaries\Win64) and cannot find bs_runtime.py.
+    source.push_str(&format!("    globals()['__file__'] = r'{cmd}'\n"));
+    source.push_str("    __bs_so, __bs_se = __bs_sys.stdout, __bs_sys.stderr\n");
+    source.push_str("    __bs_sys.stdout = __bs_out\n");
+    source.push_str("    __bs_sys.stderr = __bs_out\n");
+    // Start marker first, before any user code can block or die: the overlay
+    // treats "seen" as proof the bridge picked the file up and stops counting
+    // down the not-picked-up timeout.
+    if !append {
+        source.push_str(
+            "    __bs_out.write('\\n__BS_START__ %s\\n' % __bs_src.split('\\n', 1)[0].strip())\n",
+        );
+        source.push_str("    __bs_out.flush()\n");
+    }
+    source.push_str("    try:\n");
+    source.push_str(&format!(
+        "        exec(compile(__bs_src, r'{cmd}', 'exec'), globals())\n"
+    ));
+    source.push_str("    except SystemExit:\n");
+    source.push_str("        pass\n");
+    source.push_str("    except BaseException:\n");
+    source.push_str("        __bs_tb.print_exc()\n");
+    source.push_str("    finally:\n");
+    source.push_str("        __bs_sys.stdout = __bs_so\n");
+    source.push_str("        __bs_sys.stderr = __bs_se\n");
+    source.push_str("__bs_out.write('\\n__BS_DONE__ %s\\n' % __bs_src.split('\\n', 1)[0].strip())\n");
+    source.push_str("__bs_out.flush()\n");
+    source.push_str("__bs_out.close()\n");
     source
 }
 
@@ -297,16 +394,102 @@ fn cstring(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// True when `[addr, addr+len)` is committed, readable, unguarded, and inside a
+/// single region. Every pointer hop out of the Python runtime goes through this
+/// first: a torn frame pointer must not fault the game.
+fn readable(addr: usize, len: usize) -> bool {
+    if addr == 0 || len == 0 {
+        return false;
+    }
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    let mut info = MemoryBasicInformation::zeroed();
+    let size = std::mem::size_of::<MemoryBasicInformation>();
+    let written = unsafe {
+        VirtualQuery(
+            addr as *const c_void,
+            &mut info,
+            size,
+        )
+    };
+    if written != size {
+        return false;
+    }
+    if info.state & MEM_COMMIT == 0 || info.protect & (PAGE_NOACCESS | PAGE_GUARD) != 0 {
+        return false;
+    }
+    let Some(region_end) = info.base_address.checked_add(info.region_size) else {
+        return false;
+    };
+    addr >= info.base_address && end <= region_end
+}
+
+/// Resolved call targets, in one place.
+struct PyRuntime {
+    ensure: PyGilEnsureFn,
+    release: PyGilReleaseFn,
+    run_simple: PyRunSimpleStringFlagsFn,
+    add_module_ref: PyImportAddModuleRefFn,
+    module_get_dict: PyModuleGetDictFn,
+    /// `__main__.__dict__`, fetched once and deliberately kept: the module sits
+    /// in `sys.modules` for the life of the process, so the dict can never die
+    /// while the bridge holds this pointer. No refcount churn per run.
+    main_dict: *mut c_void,
+}
+
+impl PyRuntime {
+    /// Executes `runner` with `PyRun_SimpleStringFlags`, which lands in
+    /// `__main__.__dict__` — the same dict cached in `main_dict`.
+    ///
+    /// Returns the function's status: 0 on success, -1 when the compiled body
+    /// raised. CPython prints that failure itself, but only after it has
+    /// restored `sys.stderr`, so the runner captures the traceback in its own
+    /// `try/except` and this path stays a backstop for compile errors.
+    unsafe fn run_source(&self, runner: &[u8]) -> c_int {
+        let dict = self.main_dict;
+        if !readable(dict as usize, 16) {
+            return -1;
+        }
+        unsafe { (self.run_simple)(runner.as_ptr().cast(), ptr::null_mut()) }
+    }
+}
+
+struct Channel {
+    cmd: PathBuf,
+    runner: Vec<u8>,
+    last: Option<[u32; 2]>,
+    ack: Option<PathBuf>,
+    booted: Option<PathBuf>,
+    first: bool,
+    last_try: u32,
+    tries: u32,
+}
+
+/// How many bootstrap attempts a channel gets before the retry branch gives up.
+/// `booted.txt` appears on the first successful run, so this only matters when
+/// the bootstrap itself is broken; the cap keeps a bad `cmd.py` from grabbing
+/// the GIL every two seconds for the whole session.
+const BOOT_TRIES: u32 = 5;
+
+/// Backoff for those attempts, in milliseconds.
+fn boot_delay(tries: u32) -> u32 {
+    match tries {
+        0 => 2_000,
+        1 => 4_000,
+        2 => 8_000,
+        3 => 16_000,
+        _ => 30_000,
+    }
+}
+
 unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     let module = MODULE.load(Ordering::Relaxed) as isize;
     if module == 0 {
         return 0;
     }
     let root = resolve_root(module);
-    let cmd = root.join("pyexec").join("cmd.py");
-    let out = root.join("pyexec").join("out.txt");
-    let ack = root.join("pyexec").join("ack.txt");
-    let booted = root.join("pyexec").join("booted.txt");
+    let pyexec = root.join("pyexec");
     append_log(&root, &format!("worker start, root={}", root.display()));
 
     let ipc = wide(root.join("ipc").as_os_str());
@@ -331,44 +514,78 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
 
     append_log(&root, &format!("BloodStrike module at 0x{game:X}"));
 
-    let offsets = if let Some(offsets) = bs_core::read_bridge_offsets(&root) {
+    // An RVA of 0 in the override means "resolve by signature": a hand-written
+    // bridge.ini listing only the original three keys still gets the rest
+    // scanned instead of inheriting another build's addresses.
+    let overrides = bs_core::read_bridge_offsets(&root);
+    if overrides.is_some() {
         append_log(&root, "bridge.ini override in use");
-        offsets
-    } else {
-        let found = (
-            scan_signature(game, "gil_ensure", SIG_GIL_ENSURE, &root),
-            scan_signature(game, "gil_release", SIG_GIL_RELEASE, &root),
-            scan_signature(game, "run_simple", SIG_RUN_SIMPLE, &root),
-        );
-        match found {
-            (Some(gil_ensure), Some(gil_release), Some(run_simple)) => bs_core::PyOffsets {
-                gil_ensure,
-                gil_release,
-                run_simple,
-            },
-            (gil_ensure, gil_release, run_simple) => {
-                for (name, hit) in [
-                    ("gil_ensure", gil_ensure),
-                    ("gil_release", gil_release),
-                    ("run_simple", run_simple),
-                ] {
-                    if hit.is_none() {
-                        append_log(&root, &format!("{name}: signature missing, cannot resolve"));
-                    }
-                }
-                append_log(
-                    &root,
-                    "bridge aborted: signature scan incomplete; pass --py-offsets with current RVAs",
-                );
-                return 0;
-            }
+    }
+    let pinned = overrides.unwrap_or_else(bs_core::PyOffsets::blank);
+
+    let mut resolved = pinned;
+    for (name, slot, pattern) in [
+        ("gil_ensure", 0usize, SIG_GIL_ENSURE),
+        ("gil_release", 1, SIG_GIL_RELEASE),
+        ("run_simple", 2, SIG_RUN_SIMPLE),
+        ("tstate_get", 4, SIG_TSTATE_GET),
+        ("add_module_ref", 5, SIG_ADD_MODULE_REF),
+        ("module_get_dict", 6, SIG_MODULE_GET_DICT),
+        ("err_print", 7, SIG_ERR_PRINT),
+    ] {
+        let current = match slot {
+            0 => resolved.gil_ensure,
+            1 => resolved.gil_release,
+            2 => resolved.run_simple,
+            4 => resolved.tstate_get,
+            5 => resolved.add_module_ref,
+            6 => resolved.module_get_dict,
+            _ => resolved.err_print,
+        };
+        if current != 0 {
+            continue;
         }
-    };
+        let hit = scan_signature(game, name, pattern, &root);
+        let Some(hit) = hit else {
+            append_log(
+                &root,
+                &format!("{name}: signature missing, cannot resolve; bridge aborted"),
+            );
+            return 0;
+        };
+        match slot {
+            0 => resolved.gil_ensure = hit,
+            1 => resolved.gil_release = hit,
+            2 => resolved.run_simple = hit,
+            4 => resolved.tstate_get = hit,
+            5 => resolved.add_module_ref = hit,
+            6 => resolved.module_get_dict = hit,
+            _ => resolved.err_print = hit,
+        }
+    }
+
+    if resolved.current_frame == 0 {
+        resolved.current_frame = bs_core::PyOffsets::DEFAULT_CURRENT_FRAME;
+    }
+    if resolved.frame_globals == 0 {
+        resolved.frame_globals = bs_core::PyOffsets::DEFAULT_FRAME_GLOBALS;
+    }
+
     append_log(
         &root,
         &format!(
-            "using gil_ensure=0x{:X} gil_release=0x{:X} run_simple=0x{:X}",
-            offsets.gil_ensure, offsets.gil_release, offsets.run_simple
+            "using ensure=0x{:X} release=0x{:X} run_simple=0x{:X} \
+             tstate=0x{:X} add_module=0x{:X} get_dict=0x{:X} err_print=0x{:X} \
+             frame=0x{:X}/0x{:X}",
+            resolved.gil_ensure,
+            resolved.gil_release,
+            resolved.run_simple,
+            resolved.tstate_get,
+            resolved.add_module_ref,
+            resolved.module_get_dict,
+            resolved.err_print,
+            resolved.current_frame,
+            resolved.frame_globals
         ),
     );
 
@@ -382,9 +599,13 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     };
     let mut valid = true;
     for (name, rva) in [
-        ("gil_ensure", offsets.gil_ensure),
-        ("gil_release", offsets.gil_release),
-        ("run_simple", offsets.run_simple),
+        ("gil_ensure", resolved.gil_ensure),
+        ("gil_release", resolved.gil_release),
+        ("run_simple", resolved.run_simple),
+        ("tstate_get", resolved.tstate_get),
+        ("add_module_ref", resolved.add_module_ref),
+        ("module_get_dict", resolved.module_get_dict),
+        ("err_print", resolved.err_print),
     ] {
         if executable(rva) {
             append_log(&root, &format!("{name} rva=0x{rva:X} executable"));
@@ -401,19 +622,23 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         return 0;
     }
 
-    let ensure: PyGilEnsureFn = unsafe { std::mem::transmute(game as usize + offsets.gil_ensure) };
-    let release: PyGilReleaseFn =
-        unsafe { std::mem::transmute(game as usize + offsets.gil_release) };
-    let run: PyRunSimpleStringFlagsFn =
-        unsafe { std::mem::transmute(game as usize + offsets.run_simple) };
+    let base = game as usize;
+    let mut runtime = PyRuntime {
+        ensure: unsafe { std::mem::transmute(base + resolved.gil_ensure) },
+        release: unsafe { std::mem::transmute(base + resolved.gil_release) },
+        run_simple: unsafe { std::mem::transmute(base + resolved.run_simple) },
+        add_module_ref: unsafe { std::mem::transmute(base + resolved.add_module_ref) },
+        module_get_dict: unsafe { std::mem::transmute(base + resolved.module_get_dict) },
+        main_dict: ptr::null_mut(),
+    };
 
     unsafe { Sleep(2000) };
     let prime = cstring("import gclient.framework.util.story_tick");
     let mut primed = false;
     for attempt in 0..120 {
-        let gil = unsafe { ensure() };
-        let rc = unsafe { run(prime.as_ptr().cast(), ptr::null_mut()) };
-        unsafe { release(gil) };
+        let gil = unsafe { (runtime.ensure)() };
+        let rc = unsafe { (runtime.run_simple)(prime.as_ptr().cast(), ptr::null_mut()) };
+        unsafe { (runtime.release)(gil) };
         if rc == 0 {
             append_log(&root, "story_tick imported");
             primed = true;
@@ -428,42 +653,131 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         append_log(&root, "story_tick import never succeeded; polling anyway");
     }
 
-    let runner = cstring(&build_runner(&out, &cmd));
-    let mut last = last_write(&cmd);
-    let boot = wide(booted.as_os_str());
-    unsafe { DeleteFileW(boot.as_ptr()) };
-    let mut first = true;
-    let mut last_try = 0u32;
+    // Cache `__main__.__dict__` under the GIL. Doing it once means the polling
+    // loop never touches the import machinery again.
+    let gil = unsafe { (runtime.ensure)() };
+    let main_name = cstring("__main__");
+    let module = unsafe { (runtime.add_module_ref)(main_name.as_ptr().cast()) };
+    if !module.is_null() {
+        runtime.main_dict = unsafe { (runtime.module_get_dict)(module) };
+    }
+    if runtime.main_dict.is_null() {
+        append_log(&root, "could not resolve __main__.__dict__; bridge aborted");
+        unsafe { (runtime.release)(gil) };
+        return 0;
+    }
+    append_log(
+        &root,
+        &format!("__main__ dict at 0x{:X}", runtime.main_dict as usize),
+    );
+    unsafe { (runtime.release)(gil) };
+
+    let gui_cmd = pyexec.join("gui_cmd.py");
+    let mut channels = [
+        Channel {
+            cmd: pyexec.join("cmd.py"),
+            runner: cstring(&build_runner(
+                &pyexec.join("out.txt"),
+                &pyexec.join("cmd.py"),
+                true,
+            )),
+            last: last_write(&pyexec.join("cmd.py")),
+            ack: Some(pyexec.join("ack.txt")),
+            booted: Some(pyexec.join("booted.txt")),
+            first: true,
+            last_try: 0,
+            tries: 0,
+        },
+        Channel {
+            cmd: gui_cmd.clone(),
+            runner: cstring(&build_runner(
+                &pyexec.join("gui_out.txt"),
+                &gui_cmd,
+                false,
+            )),
+            // A script left over from the previous session must not run on
+            // injection; adopting the current stamp skips it.
+            last: last_write(&gui_cmd),
+            ack: Some(pyexec.join("gui_ack.txt")),
+            booted: None,
+            first: false,
+            last_try: 0,
+            tries: 0,
+        },
+    ];
+
+    if let Some(boot) = channels[0].booted.as_ref() {
+        let boot = wide(boot.as_os_str());
+        unsafe { DeleteFileW(boot.as_ptr()) };
+    }
 
     loop {
         unsafe { Sleep(400) };
-        let Some(now) = last_write(&cmd) else {
-            continue;
-        };
-        let changed = now != last.unwrap_or([0, 0]);
         let tick = unsafe { GetTickCount() };
-        let is_booted = exists(&booted);
-        let retry = !is_booted && !first && tick.wrapping_sub(last_try) >= 2000;
-        if !first && !changed && !retry {
-            continue;
-        }
-        if changed {
-            last = Some(now);
-        }
-        first = false;
-        last_try = tick;
-        append_log(
-            &root,
+        for channel in channels.iter_mut() {
+            let Some(now) = last_write(&channel.cmd) else {
+                continue;
+            };
+            let changed = now != channel.last.unwrap_or([0, 0]);
             if changed {
-                "cmd.py changed, running"
+                channel.last = Some(now);
+            }
+            let retry = match (channel.booted.as_ref(), channel.first) {
+                (Some(booted), false) => {
+                    !exists(booted)
+                        && channel.tries < BOOT_TRIES
+                        && tick.wrapping_sub(channel.last_try) >= boot_delay(channel.tries)
+                }
+                _ => false,
+            };
+            channel.first = false;
+            if !changed && !retry {
+                continue;
+            }
+            if retry {
+                channel.tries += 1;
+                if channel.tries == BOOT_TRIES {
+                    append_log(
+                        &root,
+                        &format!(
+                            "{} boot failed {BOOT_TRIES} times, retries stopped",
+                            channel.cmd.file_name().unwrap_or_default().to_string_lossy()
+                        ),
+                    );
+                }
+            }
+            channel.last_try = tick;
+            append_log(
+                &root,
+                &format!(
+                    "{} changed, running",
+                    channel.cmd.file_name().unwrap_or_default().to_string_lossy()
+                ),
+            );
+            let gil = unsafe { (runtime.ensure)() };
+            let rc = unsafe { runtime.run_source(&channel.runner) };
+            unsafe { (runtime.release)(gil) };
+            if rc != 0 {
+                append_log(
+                    &root,
+                    &format!(
+                        "{} run returned {rc}",
+                        channel.cmd.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                );
             } else {
-                "cmd.py retry"
-            },
-        );
-        let gil = unsafe { ensure() };
-        let _ = unsafe { run(runner.as_ptr().cast(), ptr::null_mut()) };
-        unsafe { release(gil) };
-        touch(&ack);
+                append_log(
+                    &root,
+                    &format!(
+                        "{} run ok",
+                        channel.cmd.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                );
+            }
+            if let Some(ack) = channel.ack.as_ref() {
+                touch(ack);
+            }
+        }
     }
 }
 
@@ -501,7 +815,10 @@ pub unsafe extern "system" fn DllMain(
 
 #[cfg(test)]
 mod tests {
-    use super::{SIG_GIL_ENSURE, SIG_GIL_RELEASE, SIG_RUN_SIMPLE};
+    use super::{
+        SIG_ADD_MODULE_REF, SIG_ERR_PRINT, SIG_GIL_ENSURE, SIG_GIL_RELEASE, SIG_MODULE_GET_DICT,
+        SIG_RUN_SIMPLE, SIG_TSTATE_GET,
+    };
 
     #[test]
     fn entry_point_signatures_parse() {
@@ -509,6 +826,10 @@ mod tests {
             ("gil_ensure", SIG_GIL_ENSURE),
             ("gil_release", SIG_GIL_RELEASE),
             ("run_simple", SIG_RUN_SIMPLE),
+            ("tstate_get", SIG_TSTATE_GET),
+            ("add_module_ref", SIG_ADD_MODULE_REF),
+            ("module_get_dict", SIG_MODULE_GET_DICT),
+            ("err_print", SIG_ERR_PRINT),
         ] {
             let signature = bs_core::sigscan::Signature::parse(pattern)
                 .unwrap_or_else(|| panic!("{name} signature must parse"));
@@ -518,5 +839,31 @@ mod tests {
                 signature.len()
             );
         }
+    }
+
+    #[test]
+    fn gui_runner_signals_start_before_exec() {
+        let out = std::path::Path::new(r"C:\tmp\gui_out.txt");
+        let cmd = std::path::Path::new(r"C:\tmp\gui_cmd.py");
+        let gui = super::build_runner(out, cmd, false);
+        let start = gui
+            .find("__BS_START__")
+            .expect("GUI runner must emit a start marker");
+        let exec = gui.find("exec(compile(").expect("runner must exec the script");
+        assert!(start < exec, "start marker must be written before exec");
+        assert!(
+            gui.contains("buffering=1"),
+            "line buffering is what makes progress visible"
+        );
+        assert!(gui.contains("__BS_DONE__"));
+        assert!(gui.contains(r"'\n__BS_START__ %s\n'"));
+        assert!(gui.contains("__bs_out.flush()"));
+
+        let legacy = super::build_runner(out, cmd, true);
+        assert!(
+            !legacy.contains("__BS_START__"),
+            "the append channel has no overlay watching it"
+        );
+        assert!(legacy.contains("'a'"));
     }
 }

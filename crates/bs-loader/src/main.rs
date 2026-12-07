@@ -21,14 +21,17 @@ const TARGET_PROCESS: &str = "BloodStrike.exe";
 const STAGE_DIR: &str = "CiyE_BSLoader";
 const PYEXEC_NAME: &str = "bs_pyexec.dll";
 const OVERLAY_NAME: &str = "bs_overlay.dll";
+const SPOOFER_NAME: &str = "bs_spoofer.dll";
 
 struct Options {
     pyexec: Option<PathBuf>,
     overlay: Option<PathBuf>,
+    spoofer: Option<PathBuf>,
     pid: Option<u32>,
     wait_secs: u64,
     no_overlay: bool,
     no_bridge: bool,
+    no_spoofer: bool,
     loadlib: bool,
     help: bool,
     py_offsets: Option<bs_core::PyOffsets>,
@@ -39,10 +42,12 @@ impl Default for Options {
         Self {
             pyexec: None,
             overlay: None,
+            spoofer: None,
             pid: None,
             wait_secs: 90,
             no_overlay: false,
             no_bridge: false,
+            no_spoofer: false,
             loadlib: true,
             help: false,
             py_offsets: None,
@@ -65,6 +70,11 @@ fn parse_args() -> Result<Options, String> {
                     args.next().ok_or("--overlay requires a path")?,
                 ));
             }
+            "--spoofer" => {
+                options.spoofer = Some(PathBuf::from(
+                    args.next().ok_or("--spoofer requires a path")?,
+                ));
+            }
             "--pid" => {
                 let value = args.next().ok_or("--pid requires a number")?;
                 options.pid = Some(value.parse().map_err(|_| format!("bad pid: {value}"))?);
@@ -77,6 +87,7 @@ fn parse_args() -> Result<Options, String> {
             }
             "--no-overlay" => options.no_overlay = true,
             "--no-bridge" => options.no_bridge = true,
+            "--no-spoofer" => options.no_spoofer = true,
             "--loadlib" => options.loadlib = true,
             "--manual-map" => options.loadlib = false,
             "--py-offsets" => {
@@ -97,10 +108,12 @@ fn print_usage() {
     println!();
     println!("  --pyexec <path>   inject this bridge DLL instead of the embedded one");
     println!("  --overlay <path>  inject this overlay DLL instead of the embedded one");
+    println!("  --spoofer <path>  inject this HWID spoofer DLL instead of the embedded one");
     println!("  --pid <pid>       target this process instead of waiting for {TARGET_PROCESS}");
     println!("  --wait <secs>     how long to wait for the game (0 = forever, default 90)");
-    println!("  --no-overlay      inject only the python bridge");
-    println!("  --no-bridge       inject only the overlay (skip the python bridge)");
+    println!("  --no-overlay      inject only the python bridge and the spoofer");
+    println!("  --no-bridge       inject only the overlay and the spoofer");
+    println!("  --no-spoofer      skip the HWID spoofer");
     println!("  --loadlib         inject the overlay with LoadLibraryW (default)");
     println!("  --manual-map      inject the overlay with the manual mapper instead");
     println!("  --py-offsets <e,r,s>  pin Python RVAs (hex) instead of scanning signatures");
@@ -123,6 +136,7 @@ fn parse_offsets(value: &str) -> Result<bs_core::PyOffsets, String> {
         gil_ensure: parse(parts[0])?,
         gil_release: parse(parts[1])?,
         run_simple: parse(parts[2])?,
+        ..bs_core::PyOffsets::default()
     })
 }
 
@@ -312,6 +326,11 @@ fn main() -> ExitCode {
         .clone()
         .or_else(|| stage.as_ref().map(|dir| dir.join(OVERLAY_NAME)))
         .unwrap_or_else(|| debug_root.join(OVERLAY_NAME));
+    let spoofer = options
+        .spoofer
+        .clone()
+        .or_else(|| stage.as_ref().map(|dir| dir.join(SPOOFER_NAME)))
+        .unwrap_or_else(|| debug_root.join(SPOOFER_NAME));
 
     if !options.no_bridge && !pyexec.exists() {
         console::error(&format!("missing bridge DLL: {}", pyexec.display()));
@@ -320,6 +339,13 @@ fn main() -> ExitCode {
     }
     if !options.no_overlay && !overlay.exists() {
         console::error(&format!("missing overlay DLL: {}", overlay.display()));
+        pause();
+        return ExitCode::FAILURE;
+    }
+    // The spoofer is the one component that must not silently disappear: if it
+    // is missing the game runs with the real HWID and the session is burned.
+    if !options.no_spoofer && !spoofer.exists() {
+        console::error(&format!("missing spoofer DLL: {}", spoofer.display()));
         pause();
         return ExitCode::FAILURE;
     }
@@ -342,6 +368,19 @@ fn main() -> ExitCode {
         console::info("Debug privilege enabled.");
     } else {
         console::warning("Could not enable debug privilege. Run as administrator.");
+    }
+
+    // Spoofer goes in first and by manual map only: it has to be resident
+    // before the SDK takes its first identity snapshot, and it must never show
+    // up in the module list QSec uploads.
+    if !options.no_spoofer {
+        console::info("Mapping HWID spoofer...");
+        if !inject::manual_map::inject(pid, &spoofer) {
+            console::error("Spoofer injection failed - aborting, the real HWID would leak.");
+            pause();
+            return ExitCode::FAILURE;
+        }
+        console::success("Spoofer mapped.");
     }
 
     if !options.no_bridge {

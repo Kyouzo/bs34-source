@@ -861,26 +861,72 @@ pub fn build_payload(image: &[u8], entries: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
-/// RVAs into `BloodStrike.exe` for the three Python entry points the bridge
-/// calls. The bridge resolves them by signature scan; this struct only carries
-/// an explicit `bridge.ini` override (`--py-offsets`) and the last verified
+/// RVAs into `BloodStrike.exe` for the Python entry points the bridge calls,
+/// plus the two `PyThreadState`/frame offsets used to find the live globals
+/// dict. The bridge resolves the RVAs by signature scan; this struct carries an
+/// explicit `bridge.ini` override (`--py-offsets`) and the last verified
 /// build's values. The original C++ hard-coded them, which broke on every game
 /// update.
+///
+/// An RVA of `0` means "resolve by signature scan". The two struct offsets are
+/// not RVAs and default to the CPython 3.14 x64 layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PyOffsets {
     pub gil_ensure: usize,
     pub gil_release: usize,
     pub run_simple: usize,
+    pub run_string: usize,
+    pub tstate_get: usize,
+    pub add_module_ref: usize,
+    pub module_get_dict: usize,
+    pub err_print: usize,
+    /// `PyThreadState::current_frame` (typedef `_PyInterpreterFrame *`).
+    pub current_frame: usize,
+    /// `_PyInterpreterFrame::f_globals`.
+    pub frame_globals: usize,
+}
+
+impl PyOffsets {
+    /// CPython 3.14 x64 `PyThreadState::current_frame`.
+    pub const DEFAULT_CURRENT_FRAME: usize = 0x48;
+    /// CPython 3.14 x64 `_PyInterpreterFrame::f_globals`.
+    pub const DEFAULT_FRAME_GLOBALS: usize = 0x18;
+
+    /// Every RVA unresolved, layout offsets at their defaults. `0` tells the
+    /// bridge to scan, so a `bridge.ini` that predates a key never pins it to
+    /// an address from another build.
+    pub const fn blank() -> Self {
+        Self {
+            gil_ensure: 0,
+            gil_release: 0,
+            run_simple: 0,
+            run_string: 0,
+            tstate_get: 0,
+            add_module_ref: 0,
+            module_get_dict: 0,
+            err_print: 0,
+            current_frame: Self::DEFAULT_CURRENT_FRAME,
+            frame_globals: Self::DEFAULT_FRAME_GLOBALS,
+        }
+    }
 }
 
 impl Default for PyOffsets {
     fn default() -> Self {
-        // Last verified against build 34 (2026-12-07): each signature matched
-        // exactly once in `.text`.
+        // Last verified against build 34 (2026-12-07), CPython 3.14.0: each
+        // signature matched exactly once in `.text`. These are documentation
+        // and the `--py-offsets` fallback; the bridge scans first.
         Self {
-            gil_ensure: 0xBE0_B450,
-            gil_release: 0xBE0_B520,
-            run_simple: 0xBDC_D120,
+            gil_ensure: 0x2AE_8450,
+            gil_release: 0x2AE_8520,
+            run_simple: 0x2AA_A120,
+            run_string: 0x2AA_BFE0,
+            tstate_get: 0x2AE_9370,
+            add_module_ref: 0x2AC_6030,
+            module_get_dict: 0x2AA_0A90,
+            err_print: 0x2AA_BCF0,
+            current_frame: Self::DEFAULT_CURRENT_FRAME,
+            frame_globals: Self::DEFAULT_FRAME_GLOBALS,
         }
     }
 }
@@ -888,10 +934,12 @@ impl Default for PyOffsets {
 impl PyOffsets {
     pub const FILE_NAME: &'static str = "bridge.ini";
 
-    /// Parses `key = value` lines. All three keys are required; unknown keys
-    /// are ignored so the file can carry comments or future fields.
+    /// Parses `key = value` lines. The three original entry points are
+    /// required so a stale or truncated file is rejected; every key added later
+    /// is optional and falls back to [`Self::default`]. Unknown keys are ignored
+    /// so the file can carry comments or future fields.
     pub fn from_text(text: &str) -> Option<Self> {
-        let mut offsets = Self::default();
+        let mut offsets = Self::blank();
         let mut seen = 0u8;
         for line in text.lines() {
             let line = line.trim();
@@ -915,6 +963,13 @@ impl PyOffsets {
                     offsets.run_simple = value;
                     seen |= 4;
                 }
+                "run_string" => offsets.run_string = value,
+                "tstate_get" => offsets.tstate_get = value,
+                "add_module_ref" => offsets.add_module_ref = value,
+                "module_get_dict" => offsets.module_get_dict = value,
+                "err_print" => offsets.err_print = value,
+                "current_frame" => offsets.current_frame = value,
+                "frame_globals" => offsets.frame_globals = value,
                 _ => {}
             }
         }
@@ -923,11 +978,28 @@ impl PyOffsets {
 
     pub fn to_text(&self) -> String {
         format!(
-            "# Python RVAs inside BloodStrike.exe (hex, module-relative)\n\
+            "# Python RVAs inside BloodStrike.exe (hex, module-relative; 0 = scan)\n\
+             # Trailing keys are offsets into PyThreadState / _PyInterpreterFrame.\n\
              gil_ensure = 0x{:X}\n\
              gil_release = 0x{:X}\n\
-             run_simple = 0x{:X}\n",
-            self.gil_ensure, self.gil_release, self.run_simple
+             run_simple = 0x{:X}\n\
+             run_string = 0x{:X}\n\
+             tstate_get = 0x{:X}\n\
+             add_module_ref = 0x{:X}\n\
+             module_get_dict = 0x{:X}\n\
+             err_print = 0x{:X}\n\
+             current_frame = 0x{:X}\n\
+             frame_globals = 0x{:X}\n",
+            self.gil_ensure,
+            self.gil_release,
+            self.run_simple,
+            self.run_string,
+            self.tstate_get,
+            self.add_module_ref,
+            self.module_get_dict,
+            self.err_print,
+            self.current_frame,
+            self.frame_globals
         )
     }
 }
@@ -1200,5 +1272,33 @@ mod tests {
         )
         .expect("decimal offsets");
         assert_eq!(decimal.gil_release, 32);
+        // Keys added after the first release are optional, and an omitted key
+        // stays unresolved (0 = scan) instead of inheriting another build's RVA.
+        assert_eq!(decimal.run_string, 0);
+        assert_eq!(decimal.current_frame, PyOffsets::DEFAULT_CURRENT_FRAME);
+    }
+
+    #[test]
+    fn bridge_offsets_accept_extended_keys() {
+        let parsed = PyOffsets::from_text(
+            "gil_ensure=1\n\
+             gil_release=2\n\
+             run_simple=3\n\
+             run_string=4\n\
+             tstate_get=5\n\
+             add_module_ref=6\n\
+             module_get_dict=7\n\
+             err_print=8\n\
+             current_frame=0x50\n\
+             frame_globals=0x20\n",
+        )
+        .expect("extended bridge.ini");
+        assert_eq!(parsed.run_string, 4);
+        assert_eq!(parsed.tstate_get, 5);
+        assert_eq!(parsed.add_module_ref, 6);
+        assert_eq!(parsed.module_get_dict, 7);
+        assert_eq!(parsed.err_print, 8);
+        assert_eq!(parsed.current_frame, 0x50);
+        assert_eq!(parsed.frame_globals, 0x20);
     }
 }

@@ -38,4 +38,8 @@ __pycache__/
 *.pem
 *.key
 Thumbs.db
+
+# Reverse-engineering dumps stay local: they are inputs, not source.
+/sdk_dump/
+/decomp*/
 Desktop.ini

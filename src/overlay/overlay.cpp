@@ -20,6 +20,7 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <atomic>
 #include "imgui.h"
 #include "menu_theme.h"
 // capture_overlay / stream-proof removed.
@@ -294,6 +295,110 @@ static void *g_shm_cfg_p = nullptr;
 
 static constexpr int UDP_STATE_PORT = 47200;
 static void Log(const char *fmt, ...);
+
+// ---------------------------------------------------------------------------
+// Present path bookkeeping.
+//
+// Two problems this exists for, both seen on match load where the engine
+// recreates its swapchain:
+//
+//  * Present can be called from more than one thread (loader swapchain, match
+//    swapchain). ImGui and the RTV/swapchain globals are not thread safe, so a
+//    second entrant must not touch them at all - it forwards to the original
+//    Present untouched.
+//  * If the render thread ever blocks inside the hook, the game freezes with
+//    the process still alive. A watchdog thread records the stage the render
+//    thread is sitting in, so the log names the call instead of going silent.
+// ---------------------------------------------------------------------------
+static volatile LONG g_render_gate = 0;
+static std::atomic<int> g_stage{0};
+static std::atomic<unsigned long long> g_stage_since{0};
+static std::atomic<unsigned> g_stage_thread{0};
+static volatile bool g_watch_running = true;
+static HANDLE g_watch_thread = nullptr;
+
+enum PresentStage
+{
+    STAGE_IDLE = 0,
+    STAGE_ENTER,
+    STAGE_BIND,
+    STAGE_POLL,
+    STAGE_INPUT,
+    STAGE_RTV,
+    STAGE_NEWFRAME,
+    STAGE_DRAW,
+    STAGE_RENDER,
+    STAGE_DRAWDATA,
+    STAGE_FORWARD,
+    STAGE_RESIZE,
+};
+
+static void Stage(int stage)
+{
+    g_stage_since.store(GetTickCount64());
+    g_stage_thread.store(GetCurrentThreadId());
+    g_stage.store(stage);
+}
+
+static void StageEnd()
+{
+    g_stage.store(STAGE_IDLE);
+    g_stage_since.store(0);
+}
+
+/// One thread at a time inside the hook. Never blocks: a second caller is told
+/// the gate is taken and forwards straight to the original Present.
+struct RenderGate
+{
+    bool held;
+    RenderGate() : held(InterlockedCompareExchange(&g_render_gate, 1, 0) == 0) {}
+    ~RenderGate()
+    {
+        if (held)
+            InterlockedExchange(&g_render_gate, 0);
+    }
+};
+
+static DWORD WINAPI WatchThread(LPVOID)
+{
+    unsigned long long reported = 0;
+    while (g_watch_running)
+    {
+        Sleep(500);
+        int stage = g_stage.load();
+        unsigned long long since = g_stage_since.load();
+        if (stage == STAGE_IDLE || since == 0)
+        {
+            reported = 0;
+            continue;
+        }
+        unsigned long long age = GetTickCount64() - since;
+        if (age < 2000 || since == reported)
+            continue;
+        reported = since;
+        Log("present stall stage=%d tid=%u age=%llums", stage,
+            (unsigned)g_stage_thread.load(), age);
+    }
+    return 0;
+}
+
+static void StartWatchdog()
+{
+    g_watch_running = true;
+    g_watch_thread = CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr);
+}
+
+static void StopWatchdog()
+{
+    g_watch_running = false;
+    if (g_watch_thread)
+    {
+        WaitForSingleObject(g_watch_thread, 1000);
+        CloseHandle(g_watch_thread);
+        g_watch_thread = nullptr;
+    }
+}
+
 static SOCKET g_udp_sock = INVALID_SOCKET;
 static CRITICAL_SECTION g_udp_cs;
 static uint8_t g_udp_buf[65536];
@@ -2649,6 +2754,7 @@ static DWORD WINAPI UnloadWorker(LPVOID)
         g_device = nullptr;
     }
     StopUdpReceiver();
+    StopWatchdog();
     if (g_shm_cfg_p)
     {
         UnmapViewOfFile(g_shm_cfg_p);
@@ -2699,6 +2805,7 @@ static void SafeExitCheatAndGame()
         g_device = nullptr;
     }
     StopUdpReceiver();
+    StopWatchdog();
     if (g_shm_cfg_p)
     {
         UnmapViewOfFile(g_shm_cfg_p);
@@ -2714,6 +2821,8 @@ static void SafeExitCheatAndGame()
         IpcDir() + L"\\runtime_err.txt",
         LogPath(),
         PathBase() + L"\\pyexec\\out.txt",
+        PathBase() + L"\\pyexec\\gui_cmd.py",
+        PathBase() + L"\\pyexec\\gui_out.txt",
         PathBase() + L"\\pyexec\\booted.txt"};
     for (const auto &fpath : files)
     {
@@ -2797,11 +2906,300 @@ static void DrawSettingsTab()
     ImGui::EndTable();
 }
 
+// ---------------------------------------------------------------- Python tab
+//
+// The overlay never touches the game's interpreter itself. It writes a script
+// to `pyexec\gui_cmd.py`; the injected bridge reads it, runs it inside the
+// game's Python 3.14 through PyRun_StringFlags, and writes the output to
+// `pyexec\gui_out.txt`. The bridge echoes the command file's first line back as
+// `__BS_DONE__ # bs-gui-seq <n>` — the only proof the text on screen belongs to
+// the run the tab just submitted.
+
+static const std::wstring &PyExecDir()
+{
+    static std::wstring p = PathBase() + L"\\pyexec";
+    return p;
+}
+
+static const std::wstring &PyGuiCmdPath()
+{
+    static std::wstring p = PyExecDir() + L"\\gui_cmd.py";
+    return p;
+}
+
+static const std::wstring &PyGuiOutPath()
+{
+    static std::wstring p = PyExecDir() + L"\\gui_out.txt";
+    return p;
+}
+
+// Editor buffer is fixed: ImGui grows its own undo/selection state per key, and
+// a resizing buffer would invalidate that state on every keystroke.
+constexpr size_t kPyScriptCap = 64 * 1024;
+// Console keeps the tail. Errors live at the end, and a 96 KB TextUnformatted
+// is enough glyphs to sink a frame.
+constexpr size_t kPyOutputCap = 24 * 1024;
+
+enum PyRunState
+{
+    PyIdle,
+    PyRunning,
+    PyDone,
+    PyFailed,
+    // Stopped watching: the script keeps running in the bridge, the tab just
+    // stops reading gui_out.txt. Without this a long run holds the tab hostage.
+    PyDetached
+};
+
+// Runner markers. Both echo the command file's first line (`# bs-gui-seq N`).
+static constexpr char kPyStartMark[] = "__BS_START__ # bs-gui-seq ";
+static constexpr char kPyDoneMark[] = "__BS_DONE__ # bs-gui-seq ";
+
+static char g_py_script[kPyScriptCap] =
+    "# Runs inside the game's Python 3.14 interpreter.\n"
+    "print('bridge ok')\n";
+static char g_py_out[kPyOutputCap] = "";
+static uint64_t g_py_seq = 0;
+static double g_py_submit_time = 0;
+static bool g_py_seen_start = false;
+static PyRunState g_py_state = PyIdle;
+static bool g_py_scroll = false;
+
+// Sequence carried by a marker line, 0 when the marker is absent. The runner
+// echoes the command file's first line (`# bs-gui-seq N`), so the tab matches
+// the output it is reading against the submission that produced it.
+static uint64_t PySeqToken(const char *text, const char *mark)
+{
+    const size_t mark_len = strlen(mark);
+    const char *p = strstr(text, mark);
+    while (p)
+    {
+        const char *digits = p + mark_len;
+        if (*digits >= '0' && *digits <= '9')
+        {
+            uint64_t v = 0;
+            while (*digits >= '0' && *digits <= '9')
+            {
+                const uint64_t next = v * 10 + static_cast<uint64_t>(*digits - '0');
+                if (next < v)
+                    return 0;
+                v = next;
+                ++digits;
+            }
+            return v;
+        }
+        p = strstr(p + 1, mark);
+    }
+    return 0;
+}
+
+// The runner's own bookkeeping must not appear in the console. Drops whole
+// lines that start with `mark`, in place.
+static void PyDropMarkerLines(char *text, const char *mark)
+{
+    const size_t mark_len = strlen(mark);
+    char *p = text;
+    while ((p = strstr(p, mark)) != nullptr)
+    {
+        if (p != text && p[-1] != '\n')
+        {
+            p += mark_len;
+            continue;
+        }
+        char *end = strchr(p, '\n');
+        if (!end)
+        {
+            *p = 0;
+            return;
+        }
+        memmove(p, end + 1, strlen(end + 1) + 1);
+    }
+}
+
+static void PyPollBridge()
+{
+    if (g_py_state != PyRunning)
+        return;
+    static std::vector<uint8_t> bytes;
+    bytes.clear();
+    if (ReadAll(PyGuiOutPath().c_str(), bytes) && !bytes.empty())
+    {
+        const size_t keep = std::min(bytes.size(), kPyOutputCap - 96);
+        char *dst = g_py_out;
+        if (bytes.size() > keep)
+            dst += snprintf(dst, 96, "[%zu earlier bytes dropped]\n", bytes.size() - keep);
+        memcpy(dst, bytes.data() + (bytes.size() - keep), keep);
+        dst[keep] = 0;
+        g_py_scroll = true;
+        if (!g_py_seen_start && PySeqToken(g_py_out, kPyStartMark) == g_py_seq)
+            g_py_seen_start = true;
+        PyDropMarkerLines(g_py_out, kPyStartMark);
+        if (PySeqToken(g_py_out, kPyDoneMark) == g_py_seq)
+        {
+            g_py_state = PyDone;
+            if (char *mark = strstr(g_py_out, "\n__BS_DONE__"))
+                *mark = 0;
+            return;
+        }
+    }
+    // Only the absence of the start marker means the bridge never woke up. A
+    // long script that has started is working, not failing.
+    if (!g_py_seen_start && ImGui::GetTime() - g_py_submit_time > 8.0)
+    {
+        g_py_state = PyFailed;
+        if (g_py_out[0] == 0)
+            snprintf(g_py_out, kPyOutputCap,
+                     "No result after 8 s.\n"
+                     "The bridge did not pick up the script. Check that the loader started\n"
+                     "bs-pyexec and that this folder exists:\n%ls",
+                     PyExecDir().c_str());
+    }
+}
+
+static void PySubmit()
+{
+    const unsigned long long seq = ++g_py_seq;
+    char head[48];
+    snprintf(head, sizeof(head), "# bs-gui-seq %llu\n", seq);
+    std::string payload(head);
+    payload.append(g_py_script, strnlen(g_py_script, sizeof(g_py_script)));
+    if (payload.empty() || payload.back() != '\n')
+        payload.push_back('\n');
+
+    CreateDirectoryW(PyExecDir().c_str(), nullptr);
+    DeleteFileW(PyGuiOutPath().c_str());
+    g_py_out[0] = 0;
+    g_py_state = PyRunning;
+    g_py_seen_start = false;
+    g_py_submit_time = ImGui::GetTime();
+    if (!WriteAll(PyGuiCmdPath().c_str(), payload.data(), payload.size()))
+    {
+        g_py_state = PyFailed;
+        snprintf(g_py_out, kPyOutputCap,
+                 "Cannot write %ls\n"
+                 "The overlay is not running from the project root (ipc folder missing there).",
+                 PyGuiCmdPath().c_str());
+    }
+}
+
+static bool BeginPane(const char *id, float height)
+{
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.082f, .106f, .145f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(CiyEUi::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 10.0f));
+    const bool open = ImGui::BeginChild(id, ImVec2(0, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+    return open;
+}
+
+static void DrawPythonTab()
+{
+    PyPollBridge();
+
+    const float avail_y = ImGui::GetContentRegionAvail().y;
+    const float gap = 10.f;
+    const float btn_h = 30.f;
+    float script_h = std::max(150.f, avail_y * 0.44f);
+    script_h = std::min(script_h, std::max(150.f, avail_y - 220.f));
+
+    BeginPane("py_editor", script_h);
+    Section("Script");
+    ImGui::TextDisabled("Runs in-process through PyRun_StringFlags. Ctrl+Enter submits.");
+    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(.055f, .071f, .098f, 1));
+    const float editor_h = std::max(48.f, ImGui::GetContentRegionAvail().y - btn_h - 8.f);
+    ImGui::InputTextMultiline("##py_source", g_py_script, sizeof(g_py_script),
+                              ImVec2(-1, editor_h), ImGuiInputTextFlags_AllowTabInput);
+    ImGui::PopStyleColor();
+    const bool ctrl_enter = ImGui::IsItemActive() && ImGui::GetIO().KeyCtrl &&
+                            ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(CiyEUi::Accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.76f, .68f, 1, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.66f, .58f, .92f, 1));
+    const bool running = g_py_state == PyRunning;
+    ImGui::BeginDisabled(running);
+    const bool run = ImGui::Button("Run script", ImVec2(126, btn_h)) ||
+                     (ctrl_enter && !running);
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor(3);
+    ImGui::SameLine();
+    if (ImGui::Button("Clear", ImVec2(90, btn_h)))
+        g_py_script[0] = 0;
+    ImGui::SameLine();
+    if (running && ImGui::Button("Stop watching", ImVec2(132, btn_h)))
+    {
+        g_py_state = PyDetached;
+        g_py_scroll = true;
+    }
+    if (running)
+        ImGui::SameLine();
+    char state_buf[48];
+    const char *state = "idle";
+    ImVec4 state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Muted);
+    if (g_py_state == PyRunning)
+    {
+        snprintf(state_buf, sizeof(state_buf), "running %.0fs",
+                 ImGui::GetTime() - g_py_submit_time);
+        state = state_buf;
+        state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Accent);
+    }
+    else if (g_py_state == PyDone)
+    {
+        state = "done";
+        state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Text);
+    }
+    else if (g_py_state == PyFailed)
+    {
+        state = "failed";
+        state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Danger);
+    }
+    else if (g_py_state == PyDetached)
+    {
+        state = "detached";
+        state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Muted);
+    }
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 7.f);
+    ImGui::TextColored(state_col, "%s", state);
+    ImGui::EndChild();
+
+    ImGui::Dummy(ImVec2(0, gap));
+    Section("Output");
+    const float console_h = std::max(90.f, avail_y - script_h - gap - 34.f - btn_h - 14.f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.055f, .071f, .098f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(CiyEUi::Border));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+    ImGui::BeginChild("py_console", ImVec2(0, console_h), ImGuiChildFlags_Borders);
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+    ImGui::TextUnformatted(g_py_out[0] ? g_py_out : "(no output)");
+    if (g_py_scroll)
+    {
+        ImGui::SetScrollY(ImGui::GetScrollMaxY());
+        g_py_scroll = false;
+    }
+    ImGui::EndChild();
+    ImGui::Dummy(ImVec2(0, 4));
+    if (ImGui::Button("Copy output", ImVec2(126, btn_h)))
+        ImGui::SetClipboardText(g_py_out[0] ? g_py_out : "");
+    ImGui::SameLine();
+    if (ImGui::Button("Clear output", ImVec2(126, btn_h)))
+        g_py_out[0] = 0;
+
+    if (run)
+        PySubmit();
+}
+
+static double next_catalog_check = 0;
+
 static void DrawMenu()
 {
     if (!Has(F_MENU_OPEN))
         return;
-    static double next_catalog_check = 0;
     static FILETIME last_catalog_write{};
     if (ImGui::GetTime() >= next_catalog_check)
     {
@@ -2846,10 +3244,10 @@ static void DrawMenu()
     ImGui::SetCursorPos(ImVec2(12, 100));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 6));
     ImGui::BeginChild("navigation", ImVec2(rail - 24, ws.y - 120), ImGuiChildFlags_None);
-    const char *labels[] = {"Visuals", "Aim", "Skins", "Settings"};
-    const CiyEUi::Icon icons[] = {CiyEUi::Icon::Eye, CiyEUi::Icon::Target, CiyEUi::Icon::Skins, CiyEUi::Icon::Settings};
+    const char *labels[] = {"Visuals", "Aim", "Skins", "Settings", "Python"};
+    const CiyEUi::Icon icons[] = {CiyEUi::Icon::Eye, CiyEUi::Icon::Target, CiyEUi::Icon::Skins, CiyEUi::Icon::Settings, CiyEUi::Icon::Console};
     CiyEUi::NavIndicator(g_tab, rail - 24);
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         if (CiyEUi::NavItem(labels[i], icons[i], g_tab == i, rail - 24))
             g_tab = i;
@@ -2859,7 +3257,7 @@ static void DrawMenu()
     ImGui::SetCursorPos(ImVec2(rail + 26, 22));
     if (g_font_big)
         ImGui::PushFont(g_font_big, 22);
-    ImGui::TextUnformatted(labels[std::clamp(g_tab, 0, 3)]);
+    ImGui::TextUnformatted(labels[std::clamp(g_tab, 0, 4)]);
     if (g_font_big)
         ImGui::PopFont();
     ImGui::SetCursorPos(ImVec2(ws.x - 178, 26));
@@ -2883,8 +3281,11 @@ static void DrawMenu()
     case 2:
         DrawSkinTab();
         break;
-    default:
+    case 3:
         DrawSettingsTab();
+        break;
+    default:
+        DrawPythonTab();
         break;
     }
     ImGui::EndChild();
@@ -3277,6 +3678,7 @@ static bool InitOverlay(IDXGISwapChain *sc)
     EnsureWndProc();
     InitSharedMemory();
     StartUdpReceiver();
+    StartWatchdog();
     LoadCfg();
     EnsureWndProc();
     ApplyMenuPreferences();
@@ -3290,8 +3692,10 @@ static bool InitOverlay(IDXGISwapChain *sc)
 
 static void RenderFrame(IDXGISwapChain *sc)
 {
+    Stage(STAGE_BIND);
     if (!BindSwapchain(sc))
         return;
+    Stage(STAGE_POLL);
     HandleToggle();
     if (!g_imgui_ready)
         return;
@@ -3314,12 +3718,14 @@ static void RenderFrame(IDXGISwapChain *sc)
         SaveCfg();
     }
 
+    Stage(STAGE_INPUT);
     EnsureWndProc();
     bool need = menu || (g_state.in_match && (Has(F_ESP) || Has(F_AIM_FOV_CIRCLE)));
     if (!need)
         return;
     if (!BindSwapchain(sc))
         return;
+    Stage(STAGE_RTV);
     if (!g_rtv)
         CreateRTV();
     if (!g_rtv)
@@ -3364,6 +3770,7 @@ static void RenderFrame(IDXGISwapChain *sc)
         io.ClearInputMouse();
     }
     previous_menu = Has(F_MENU_OPEN);
+    Stage(STAGE_NEWFRAME);
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     UpdateClientSize();
@@ -3382,6 +3789,7 @@ static void RenderFrame(IDXGISwapChain *sc)
 
     ImGui::NewFrame();
 
+    Stage(STAGE_DRAW);
     // Resolve menu changes before choosing the visual destination in this same frame.
     auto *background = ImGui::GetBackgroundDrawList();
     background->ChannelsSplit(2);
@@ -3397,8 +3805,10 @@ static void RenderFrame(IDXGISwapChain *sc)
         ImGui::EndFrame();
         return;
     }
+    Stage(STAGE_RENDER);
     ImGui::Render();
     g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
+    Stage(STAGE_DRAWDATA);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 }
 
@@ -3409,10 +3819,17 @@ static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain *sc, UINT sync, UINT
     PresentScope present_scope;
     if (g_unloading)
         return g_present ? g_present(sc, sync, flags) : sc->Present(sync, flags);
+    RenderGate gate;
+    if (!gate.held)
+        return g_present ? g_present(sc, sync, flags) : sc->Present(sync, flags);
+    Stage(STAGE_ENTER);
     if (!g_imgui_ready)
         InitOverlay(sc);
     RenderFrame(sc);
-    return g_present(sc, sync, flags);
+    Stage(STAGE_FORWARD);
+    HRESULT hr = g_present(sc, sync, flags);
+    StageEnd();
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1 *sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS *params)
@@ -3422,10 +3839,17 @@ static HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1 *sc, UINT sync, UI
     PresentScope present_scope;
     if (g_unloading)
         return g_present1 ? g_present1(sc, sync, flags, params) : sc->Present1(sync, flags, params);
+    RenderGate gate;
+    if (!gate.held)
+        return g_present1 ? g_present1(sc, sync, flags, params) : sc->Present1(sync, flags, params);
+    Stage(STAGE_ENTER);
     if (!g_imgui_ready)
         InitOverlay(sc);
     RenderFrame(sc);
-    return g_present1(sc, sync, flags, params);
+    Stage(STAGE_FORWARD);
+    HRESULT hr = g_present1(sc, sync, flags, params);
+    StageEnd();
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain *sc, UINT count, UINT w, UINT h, DXGI_FORMAT fmt, UINT flags)
@@ -3437,6 +3861,24 @@ static HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain *sc, UINT coun
         Log("resize skip other swapchain %p", sc);
         return g_resize(sc, count, w, h, fmt, flags);
     }
+
+    // Resize and Present can arrive on different threads during a mode change.
+    // Wait briefly for the render gate rather than mutating g_rtv under a live
+    // frame; if the render thread does not let go, forward the call untouched
+    // so the engine's own resize is never blocked by the overlay.
+    bool held = false;
+    for (int i = 0; i < 100 && !held; ++i)
+    {
+        held = InterlockedCompareExchange(&g_render_gate, 1, 0) == 0;
+        if (!held)
+            Sleep(1);
+    }
+    if (!held)
+    {
+        Log("resize while rendering, forwarding raw %ux%u", w, h);
+        return g_resize(sc, count, w, h, fmt, flags);
+    }
+    Stage(STAGE_RESIZE);
 
     if (g_rtv)
     {
@@ -3456,6 +3898,8 @@ static HRESULT STDMETHODCALLTYPE HookResizeBuffers(IDXGISwapChain *sc, UINT coun
     }
 
     Log("resize buffers %ux%u hr=%08x", w, h, (unsigned)hr);
+    StageEnd();
+    InterlockedExchange(&g_render_gate, 0);
     return hr;
 }
 
