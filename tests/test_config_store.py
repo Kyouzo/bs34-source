@@ -22,7 +22,7 @@ def cpp_function(source, signature):
 class ConfigStoreTests(unittest.TestCase):
     def test_native_save_load_migration_and_failures(self):
         project = Path(__file__).resolve().parents[1]
-        source = (project / 'src/overlay.cpp').read_text(encoding='utf-8')
+        source = (project / 'src/overlay/overlay.cpp').read_text(encoding='utf-8')
         candidates = []
         for variable in ('ProgramFiles', 'ProgramFiles(x86)'):
             directory = os.environ.get(variable)
@@ -34,7 +34,7 @@ class ConfigStoreTests(unittest.TestCase):
             'static void DefaultCfg()', 'static bool LoadCfg()', 'static bool SaveCfg()',
             'bool SaveConfiguration()', 'const char* ConfigurationStatus()'))
         version = re.search(r'static const uint32_t VERSION = (\d+);', source)[1]
-        header = str(project / 'src/bs_cfg.hpp').replace('\\', '/')
+        header = str(project / 'src/common/bs_cfg.hpp').replace('\\', '/')
         prefix = r'''
 #define NOMINMAX
 #include <windows.h>

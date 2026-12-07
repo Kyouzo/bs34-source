@@ -24,6 +24,8 @@ class RuntimeTickTests(unittest.TestCase):
             '_local': lambda: (None, None, None, None),
             '_serialize_frame_data': lambda *args: b'frame', 'STATE_PATH': 'unused',
             '_write': lambda *args: None,
+            '_hooks_done': False, '_install_hooks': lambda *args: None,
+            'DEFAULT_CFG': [123],
         }
         for name in ('F_MENU_OPEN', 'F_UNLOCK_EFFECTS', 'F_FORCE_KILLFX',
                      'F_TRACK_VIEW', 'F_RENDER_ENTITIES'):

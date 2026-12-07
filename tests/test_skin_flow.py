@@ -36,7 +36,11 @@ class SkinFlowTests(unittest.TestCase):
         source = Path(os.environ.get('SKIN_RUNTIME_SOURCE', str(Path(__file__).resolve().parents[1] / 'pyexec/bs_runtime.py')))
         tree = ast.parse(source.read_text(encoding='utf-8-sig'))
         nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in REPLACEMENTS]
-        self.assertEqual({n.name for n in nodes}, REPLACEMENTS)
+        # _proxy_visual_attribute reads this module-level table, so carry the
+        # assignment next to the functions instead of duplicating it here.
+        nodes += [n for n in tree.body if isinstance(n, ast.Assign)
+                  and any(getattr(t, 'id', '') == '_VISUAL_ATTR_TEMPLATE_KEYS' for t in n.targets)]
+        self.assertEqual({n.name for n in nodes if isinstance(n, ast.FunctionDef)}, REPLACEMENTS)
         self.logs = []
         self.entity = types.SimpleNamespace(IsCombatAvatar=True, hero_id=113, arm_clothes={300: 3000000020}, cases=[])
         self.entity.GetDisplayHeroSkinItemId = lambda: self.entity.arm_clothes.get(300)

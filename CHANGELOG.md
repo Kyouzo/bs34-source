@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Repair the Python regression suite after the tree restructure: point the native config harness at `src/overlay/overlay.cpp` and `src/common/bs_cfg.hpp`, and give the two AST harnesses the module-level globals their extracted functions read (`_hooks_done`, `_install_hooks`, `DEFAULT_CFG`, `_VISUAL_ATTR_TEMPLATE_KEYS`). All 154 tests pass (4 skipped).
+
 - Replace the Rust/hudhook overlay with the C++ ImGui `bs_overlay.dll` (MinHook Present hook) and inject it with `LoadLibraryW`: a manually mapped image has no loader TLS slot, which broke the overlay's MSVC magic statics and `thread_local` Present guard. `--manual-map` keeps the old path. The UDP 47200 state feed and `root.txt` remain the only boundary between Rust and the UI.
 - Rewrite the overlay `Log()` to open the file per call with `FILE_SHARE_READ|WRITE`, so `overlay_log.txt` can be tailed while the game runs.
 - Add `build.ps1`: Python tests, `cargo build --workspace --release`, the CMake `bs_overlay` target and `package.ps1` in one step.
