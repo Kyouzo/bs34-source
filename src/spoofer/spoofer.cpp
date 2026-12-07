@@ -14,6 +14,32 @@ namespace bs::spoofer {
 
 namespace {
 
+// Late attach guard. The client reads the adapter/disk/serial identity once
+// early in boot and caches it. Installing the hooks after that point leaves two
+// different identities inside one session, and the login endpoint answers with
+// a network error. A loader started before the game injects within a second of
+// process creation; anything later than this is a mid-session attach, so the
+// current session keeps the real values and the next launch spoofs normally.
+constexpr DWORD kLateAttachMs = 8'000;
+
+DWORD process_uptime_ms() {
+    FILETIME creation{};
+    FILETIME exit{};
+    FILETIME kernel{};
+    FILETIME user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) return 0;
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER started{};
+    ULARGE_INTEGER current{};
+    started.LowPart = creation.dwLowDateTime;
+    started.HighPart = creation.dwHighDateTime;
+    current.LowPart = now.dwLowDateTime;
+    current.HighPart = now.dwHighDateTime;
+    if (current.QuadPart <= started.QuadPart) return 0;
+    return static_cast<DWORD>((current.QuadPart - started.QuadPart) / 10000ull);
+}
+
 DWORD WINAPI init_thread(LPVOID) {
     log_line("init: start");
 
@@ -23,9 +49,22 @@ DWORD WINAPI init_thread(LPVOID) {
         return 0;
     }
 
+    const DWORD uptime = process_uptime_ms();
+    if (uptime > kLateAttachMs) {
+        log_line(
+            "init: late attach (%lu ms), identity already cached; "
+            "spoof deferred to the next launch",
+            uptime);
+        return 0;
+    }
+
     // Wipe before the game writes its first identity blob, so a relaunch after
-    // a crash does not inherit the old UDID.
+    // a crash does not inherit the old UDID. The trace sweep runs here, not only
+    // on the cleaner thread: mpay opens its SQLite cache early and reads the
+    // stored UDID out of it, so a sweep that starts after the hooks would arrive
+    // with the real value already cached in-process.
     if (g_config.wipe_registry) wipe_registry_once();
+    if (g_config.wipe_traces) clean_traces_once();
 
     collect_adapters();
     prescan_storage();

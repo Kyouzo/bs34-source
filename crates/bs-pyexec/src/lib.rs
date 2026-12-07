@@ -432,9 +432,9 @@ struct PyRuntime {
     run_simple: PyRunSimpleStringFlagsFn,
     add_module_ref: PyImportAddModuleRefFn,
     module_get_dict: PyModuleGetDictFn,
-    /// `__main__.__dict__`, fetched once and deliberately kept: the module sits
-    /// in `sys.modules` for the life of the process, so the dict can never die
-    /// while the bridge holds this pointer. No refcount churn per run.
+    /// `__main__.__dict__`, resolved on the first submitted script and then
+    /// kept: the module sits in `sys.modules` for the life of the process, so
+    /// the dict can never die while the bridge holds this pointer.
     main_dict: *mut c_void,
 }
 
@@ -453,6 +453,29 @@ impl PyRuntime {
         }
         unsafe { (self.run_simple)(runner.as_ptr().cast(), ptr::null_mut()) }
     }
+
+    /// Resolves `__main__.__dict__` on demand. The GIL must already be held.
+    ///
+    /// This is deliberately lazy. Touching the import machinery while the game
+    /// is still booting its Python runtime is what used to stall the loading
+    /// screen and poison the first network handshake; until a script is
+    /// actually submitted the bridge must not enter Python at all.
+    unsafe fn resolve_main_dict(&mut self) -> bool {
+        if readable(self.main_dict as usize, 16) {
+            return true;
+        }
+        let name = cstring("__main__");
+        let module = unsafe { (self.add_module_ref)(name.as_ptr().cast()) };
+        if module.is_null() {
+            return false;
+        }
+        let dict = unsafe { (self.module_get_dict)(module) };
+        if !readable(dict as usize, 16) {
+            return false;
+        }
+        self.main_dict = dict;
+        true
+    }
 }
 
 struct Channel {
@@ -464,6 +487,13 @@ struct Channel {
     first: bool,
     last_try: u32,
     tries: u32,
+    /// Set the first time this channel's script file changes after injection.
+    /// Bootstrap retries stay off until then: a retry fired straight after
+    /// injection would run game Python from the loading screen.
+    armed: bool,
+    /// A script arrived while the interpreter was not ready yet. The run is
+    /// retried until `__main__.__dict__` resolves.
+    deferred: bool,
 }
 
 /// How many bootstrap attempts a channel gets before the retry branch gives up.
@@ -632,45 +662,13 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         main_dict: ptr::null_mut(),
     };
 
-    unsafe { Sleep(2000) };
-    let prime = cstring("import gclient.framework.util.story_tick");
-    let mut primed = false;
-    for attempt in 0..120 {
-        let gil = unsafe { (runtime.ensure)() };
-        let rc = unsafe { (runtime.run_simple)(prime.as_ptr().cast(), ptr::null_mut()) };
-        unsafe { (runtime.release)(gil) };
-        if rc == 0 {
-            append_log(&root, "story_tick imported");
-            primed = true;
-            break;
-        }
-        if attempt == 0 || attempt % 20 == 19 {
-            append_log(&root, &format!("import attempt {attempt} rc={rc}"));
-        }
-        unsafe { Sleep(500) };
-    }
-    if !primed {
-        append_log(&root, "story_tick import never succeeded; polling anyway");
-    }
-
-    // Cache `__main__.__dict__` under the GIL. Doing it once means the polling
-    // loop never touches the import machinery again.
-    let gil = unsafe { (runtime.ensure)() };
-    let main_name = cstring("__main__");
-    let module = unsafe { (runtime.add_module_ref)(main_name.as_ptr().cast()) };
-    if !module.is_null() {
-        runtime.main_dict = unsafe { (runtime.module_get_dict)(module) };
-    }
-    if runtime.main_dict.is_null() {
-        append_log(&root, "could not resolve __main__.__dict__; bridge aborted");
-        unsafe { (runtime.release)(gil) };
-        return 0;
-    }
-    append_log(
-        &root,
-        &format!("__main__ dict at 0x{:X}", runtime.main_dict as usize),
-    );
-    unsafe { (runtime.release)(gil) };
+    // Passive until a script arrives. The old worker slept, then imported
+    // `gclient.framework.util.story_tick` and cached `__main__.__dict__` right
+    // after injection. Both run game Python, so injecting during the loading
+    // screen stalled it at 98/99%, and injecting just before the login page
+    // broke the first network handshake. Nothing below touches Python until a
+    // command file actually changes.
+    append_log(&root, "bridge passive, waiting for a script");
 
     let gui_cmd = pyexec.join("gui_cmd.py");
     let mut channels = [
@@ -687,6 +685,8 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             first: true,
             last_try: 0,
             tries: 0,
+            armed: false,
+            deferred: false,
         },
         Channel {
             cmd: gui_cmd.clone(),
@@ -703,6 +703,8 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             first: false,
             last_try: 0,
             tries: 0,
+            armed: false,
+            deferred: false,
         },
     ];
 
@@ -710,6 +712,8 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         let boot = wide(boot.as_os_str());
         unsafe { DeleteFileW(boot.as_ptr()) };
     }
+
+    let mut ready_logged = false;
 
     loop {
         unsafe { Sleep(400) };
@@ -721,20 +725,24 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             let changed = now != channel.last.unwrap_or([0, 0]);
             if changed {
                 channel.last = Some(now);
+                channel.armed = true;
             }
-            let retry = match (channel.booted.as_ref(), channel.first) {
-                (Some(booted), false) => {
-                    !exists(booted)
-                        && channel.tries < BOOT_TRIES
-                        && tick.wrapping_sub(channel.last_try) >= boot_delay(channel.tries)
-                }
-                _ => false,
-            };
+            // Bootstrap retries exist only to recover a script that was
+            // submitted and failed. They must never fire before the first
+            // submission: that would run game Python at injection time.
+            let boot_retry = channel.armed
+                && channel.booted.as_ref().is_some_and(|booted| !exists(booted))
+                && channel.tries < BOOT_TRIES;
+            let retry = !channel.first
+                && (channel.deferred || boot_retry)
+                && tick.wrapping_sub(channel.last_try) >= boot_delay(channel.tries);
             channel.first = false;
             if !changed && !retry {
                 continue;
             }
-            if retry {
+            if retry && boot_retry && !channel.deferred {
+                // A deferred script is not a failed bootstrap: it waits for the
+                // interpreter, so it must not burn one of the five boot tries.
                 channel.tries += 1;
                 if channel.tries == BOOT_TRIES {
                     append_log(
@@ -755,6 +763,22 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
                 ),
             );
             let gil = unsafe { (runtime.ensure)() };
+            let have_dict = unsafe { runtime.resolve_main_dict() };
+            if !have_dict {
+                unsafe { (runtime.release)(gil) };
+                channel.deferred = true;
+                channel.last_try = tick;
+                append_log(&root, "interpreter not ready, script deferred");
+                continue;
+            }
+            channel.deferred = false;
+            if !ready_logged {
+                ready_logged = true;
+                append_log(
+                    &root,
+                    &format!("__main__ dict at 0x{:X}", runtime.main_dict as usize),
+                );
+            }
             let rc = unsafe { runtime.run_source(&channel.runner) };
             unsafe { (runtime.release)(gil) };
             if rc != 0 {

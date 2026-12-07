@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Make the Python bridge passive at injection: drop the `story_tick` priming import and the eager `__main__.__dict__` lookup, resolve the dict lazily on the first submitted script, and keep bootstrap retries off until a script is actually submitted. Touching the game's interpreter during startup is what stalled the loading screen at 98/99% and broke the first network handshake before login.
+
 - Repair the Python regression suite after the tree restructure: point the native config harness at `src/overlay/overlay.cpp` and `src/common/bs_cfg.hpp`, and give the two AST harnesses the module-level globals their extracted functions read (`_hooks_done`, `_install_hooks`, `DEFAULT_CFG`, `_VISUAL_ATTR_TEMPLATE_KEYS`). All 154 tests pass (4 skipped).
 
 - Replace the Rust/hudhook overlay with the C++ ImGui `bs_overlay.dll` (MinHook Present hook) and inject it with `LoadLibraryW`: a manually mapped image has no loader TLS slot, which broke the overlay's MSVC magic statics and `thread_local` Present guard. `--manual-map` keeps the old path. The UDP 47200 state feed and `root.txt` remain the only boundary between Rust and the UI.

@@ -224,10 +224,8 @@ void clean_traces_once() {
 namespace {
 
 DWORD WINAPI cleaner_thread(LPVOID) {
-    // First pass runs immediately so a relaunch after a crashed session starts
-    // clean even before the interval elapses.
-    clean_traces_once();
-
+    // The first pass already ran synchronously in init_thread, ahead of the
+    // hooks, so the client never reads a cache this thread was meant to remove.
     for (;;) {
         Sleep(g_config.clean_interval_ms);
         if (!g_config.wipe_traces) continue;
