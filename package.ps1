@@ -5,57 +5,46 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$rel = Join-Path $root 'build\Release'
-$needed = @('injector.exe', 'bsmap.exe', 'bs_pyexec.dll', 'bs_overlay.dll')
+$rel = Join-Path $root 'target\release'
+$pack = Join-Path $rel 'bs_pack.exe'
 
-foreach ($f in $needed) {
+if (-not (Test-Path -LiteralPath $pack)) {
+    throw 'Missing target\release\bs_pack.exe (run cargo build --workspace --release)'
+}
+foreach ($f in @('bs_loader.exe', 'bs_pyexec.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $rel $f))) {
-        throw "Missing build artifact: build\Release\$f (run cmake --build build --config Release)"
+        throw "Missing target\release\$f (run cargo build --workspace --release)"
     }
 }
-if (-not (Test-Path -LiteralPath (Join-Path $root 'pyexec\cmd.py'))) {
-    throw 'Missing pyexec\cmd.py'
+# The overlay is the C++ ImGui build; the Rust hudhook one was retired.
+$overlay = Join-Path $root 'build-cpp\bin\bs_overlay.dll'
+if (-not (Test-Path -LiteralPath $overlay)) {
+    throw 'Missing build-cpp\bin\bs_overlay.dll (cmake --build build-cpp --config Release --target bs_overlay)'
 }
-if (-not (Test-Path -LiteralPath (Join-Path $root 'pyexec\bs_runtime.py'))) {
-    throw 'Missing pyexec\bs_runtime.py'
+foreach ($f in @('pyexec\cmd.py', 'pyexec\bs_runtime.py')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $root $f))) {
+        throw "Missing $f"
+    }
 }
 
 if (Test-Path -LiteralPath $Out) {
     Remove-Item -LiteralPath $Out -Recurse -Force
 }
+New-Item -ItemType Directory -Path $Out -Force | Out-Null
 
-$bin = Join-Path $Out 'build\Release'
-$py = Join-Path $Out 'pyexec'
-$ipc = Join-Path $Out 'ipc'
-$drv = Join-Path $Out 'driver'
-New-Item -ItemType Directory -Path $bin, $py, $ipc, $drv -Force | Out-Null
+$loader = Join-Path $Out 'CiyE_Loader.exe'
+Copy-Item -LiteralPath (Join-Path $rel 'bs_loader.exe') -Destination $loader
 
-foreach ($f in $needed) {
-    Copy-Item -LiteralPath (Join-Path $rel $f) -Destination $bin
+& $pack --exe $loader `
+    --file "bs_pyexec.dll=$(Join-Path $rel 'bs_pyexec.dll')" `
+    --file "bs_overlay.dll=$overlay" `
+    --file "pyexec\cmd.py=$(Join-Path $root 'pyexec\cmd.py')" `
+    --file "pyexec\bs_runtime.py=$(Join-Path $root 'pyexec\bs_runtime.py')"
+if ($LASTEXITCODE -ne 0) {
+    throw "bs_pack failed with exit code $LASTEXITCODE"
 }
 
-Copy-Item -LiteralPath (Join-Path $root 'pyexec\cmd.py') -Destination $py
-Copy-Item -LiteralPath (Join-Path $root 'pyexec\bs_runtime.py') -Destination $py
 Copy-Item -LiteralPath (Join-Path $root 'run_cheat.bat') -Destination $Out
-$loaderExe = Join-Path $rel 'bs_loader.exe'
-if (Test-Path -LiteralPath $loaderExe) {
-    Copy-Item -LiteralPath $loaderExe -Destination (Join-Path $Out 'CiyE_Loader.exe')
-}
-
-Copy-Item -LiteralPath (Join-Path $root 'driver\load_driver.bat') -Destination $drv
-foreach ($f in @('bskdrv.sys', 'kdmapper.exe')) {
-    $src = Join-Path $root "driver\$f"
-    if (Test-Path -LiteralPath $src) {
-        Copy-Item -LiteralPath $src -Destination $drv
-    }
-}
-$vuln = Join-Path $root 'driver\iqvw64e.sys'
-if (-not (Test-Path -LiteralPath $vuln)) {
-    $vuln = Join-Path (Split-Path $root -Parent) 'iqvw64e.sys'
-}
-if (Test-Path -LiteralPath $vuln) {
-    Copy-Item -LiteralPath $vuln -Destination (Join-Path $drv 'iqvw64e.sys')
-}
 
 $readme = @'
 CiyE BloodStrike Internal - portable build
@@ -65,29 +54,23 @@ CiyE BloodStrike Internal - portable build
 3. Press INSERT in game to toggle the menu.
 
 Layout:
-  build\Release\injector.exe   fallback injector
-  build\Release\bsmap.exe      driver-mode mapper
-  build\Release\bs_pyexec.dll  python bridge
-  build\Release\bs_overlay.dll ImGui overlay
-  pyexec\                      runtime scripts
-  ipc\                         cfg/state/catalog (auto-created)
-  driver\                      optional kernel driver files
-  overlay_log.txt              created on first run
+  CiyE_Loader.exe   loader (bridge + overlay embedded)
+  run_cheat.bat     elevation shim
+  ipc\              cfg/state/catalog (auto-created at runtime)
+  overlay_log.txt   created on first run
 
-Driver mode is used automatically only when driver\bskdrv.sys,
-driver\kdmapper.exe and build\Release\bsmap.exe all exist.
-Otherwise the run_cheat.bat injector path is used.
-
-Do not rename or move the folders; paths are resolved relative
-to the DLLs.
+The loader stages its payload in %TEMP%\CiyE_BSLoader and waits up to
+90 seconds for BloodStrike.exe. Pass --wait 0 to wait forever.
 '@
 Set-Content -LiteralPath (Join-Path $Out 'README.txt') -Value $readme -Encoding ASCII
 
+Write-Host "Packaged -> $Out"
+
 if ($Zip) {
-    $zipPath = "$Out.zip"
-    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+    $zipPath = Join-Path $root 'CiyE_BloodStrike.zip'
+    if (Test-Path -LiteralPath $zipPath) {
+        Remove-Item -LiteralPath $zipPath -Force
+    }
     Compress-Archive -Path (Join-Path $Out '*') -DestinationPath $zipPath
-    Write-Output "Packaged: $zipPath"
-} else {
-    Write-Output "Packaged: $Out"
+    Write-Host "Zip     -> $zipPath"
 }

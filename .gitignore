@@ -1,6 +1,6 @@
 # Local builds and packaged executables
 /build*/
-/driver/kdmapper_src/
+/target/
 *.exe
 *.dll
 *.sys

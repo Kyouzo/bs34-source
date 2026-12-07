@@ -23,4 +23,4 @@ python tools/offset_dump.py --exe $game.Path --out reports/local/offsets
 python tools/export_skin_effect_refs.py --out reports/local/skin-references
 ```
 
-The offset command needs read access to the installed executable. Native regression tests require the MSVC C++ toolchain; game runtime probes additionally require Frida and a compatible running game build. These tools do not make a captured offset or function signature portable across game updates.
+The offset command needs read access to the installed executable. Rust workspace checks require Rust 1.85+ with the MSVC linker; game runtime probes additionally require Frida and a compatible running game build. These tools do not make a captured offset or function signature portable across game updates.

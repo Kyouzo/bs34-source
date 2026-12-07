@@ -293,6 +293,7 @@ static HANDLE g_shm_cfg_h = nullptr;
 static void *g_shm_cfg_p = nullptr;
 
 static constexpr int UDP_STATE_PORT = 47200;
+static void Log(const char *fmt, ...);
 static SOCKET g_udp_sock = INVALID_SOCKET;
 static CRITICAL_SECTION g_udp_cs;
 static uint8_t g_udp_buf[65536];
@@ -320,10 +321,12 @@ static DWORD WINAPI UdpRecvThread(LPVOID)
 
     if (::bind(g_udp_sock, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) == SOCKET_ERROR)
     {
+        Log("udp bind :%d failed (%d)", UDP_STATE_PORT, WSAGetLastError());
         closesocket(g_udp_sock);
         g_udp_sock = INVALID_SOCKET;
         return 0;
     }
+    Log("udp bound :%d", UDP_STATE_PORT);
 
     while (g_udp_running)
     {
@@ -397,12 +400,6 @@ static State g_state{};
 
 static std::vector<Ent> g_ents;
 
-static FILETIME g_state_write{};
-
-static ULONGLONG g_state_size = 0;
-
-static bool g_state_seen = false;
-
 static std::vector<CatEntry> g_heroes;
 
 static std::vector<CatEntry> g_guns;
@@ -448,8 +445,9 @@ static int g_tab = 0;
 
 // Has/SetF are declared inline in bs_cfg.hpp.
 
-static FILE *g_log_file = nullptr;
-
+// The log is opened per call with FILE_SHARE_READ|WRITE: a persistent CRT
+// handle takes an exclusive lock and the log cannot be tailed while the game
+// runs, which is exactly when it is needed.
 static void Log(const char *fmt, ...)
 {
     char msg[1024];
@@ -459,15 +457,23 @@ static void Log(const char *fmt, ...)
     va_end(ap);
     OutputDebugStringA(msg);
     OutputDebugStringA("\n");
-    if (!g_log_file)
-        _wfopen_s(&g_log_file, LogPath().c_str(), L"a");
-    if (g_log_file)
-    {
-        SYSTEMTIME st{};
-        GetLocalTime(&st);
-        fprintf(g_log_file, "%02u:%02u:%02u %s\n", st.wHour, st.wMinute, st.wSecond, msg);
-        fflush(g_log_file);
-    }
+
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    char line[1152];
+    int n = snprintf(line, sizeof(line), "%02u:%02u:%02u %s\r\n",
+                     st.wHour, st.wMinute, st.wSecond, msg);
+    if (n <= 0)
+        return;
+
+    HANDLE h = CreateFileW(LogPath().c_str(), FILE_APPEND_DATA,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    DWORD written = 0;
+    WriteFile(h, line, (DWORD)n, &written, nullptr);
+    CloseHandle(h);
 }
 
 static bool ReadAll(const wchar_t *path, std::vector<uint8_t> &out)
@@ -496,25 +502,6 @@ static bool ReadAll(const wchar_t *path, std::vector<uint8_t> &out)
     }
 
     out.resize(got);
-    return true;
-}
-
-static bool StateFileChanged()
-{
-    WIN32_FILE_ATTRIBUTE_DATA fad{};
-    if (!GetFileAttributesExW(StatePath().c_str(), GetFileExInfoStandard, &fad))
-        return false;
-    ULONGLONG size = ((ULONGLONG)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
-    if (g_state_seen && size == g_state_size &&
-        fad.ftLastWriteTime.dwLowDateTime == g_state_write.dwLowDateTime &&
-        fad.ftLastWriteTime.dwHighDateTime == g_state_write.dwHighDateTime)
-    {
-        return false;
-    }
-
-    g_state_seen = true;
-    g_state_size = size;
-    g_state_write = fad.ftLastWriteTime;
     return true;
 }
 
@@ -792,6 +779,25 @@ static bool LoadState()
                 if (count > 0)
                     memcpy(g_ents.data(), g_udp_buf + sizeof(State), count * sizeof(Ent));
             }
+            static ULONGLONG last_trace = 0;
+            const ULONGLONG now = GetTickCount64();
+            if (now - last_trace >= 2000)
+            {
+                last_trace = now;
+                Log("state seq=%u count=%u in_match=%u len=%d screen=%.0fx%.0f",
+                    s->seq, count, s->in_match, g_udp_len, s->screen_w, s->screen_h);
+            }
+        }
+        else
+        {
+            static ULONGLONG last_reject = 0;
+            const ULONGLONG now = GetTickCount64();
+            if (now - last_reject >= 2000)
+            {
+                last_reject = now;
+                Log("state rejected magic=0x%X ver=%u seq=%u prv=%u len=%d",
+                    s->magic, s->version, s->seq, g_state.seq, g_udp_len);
+            }
         }
     }
     LeaveCriticalSection(&g_udp_cs);
@@ -888,18 +894,6 @@ static std::string HeroLabel(uint32_t id, const CatEntry *e)
     char buf[32];
     snprintf(buf, sizeof(buf), "Hero %u", id);
     return std::string(buf);
-}
-
-static std::string CurrentHeroLabel()
-{
-    uint32_t id = g_state.local_hero_id;
-    if (!id)
-        return std::string("unknown");
-    auto it = g_hero_skins.find(id);
-    const CatEntry *e = nullptr;
-    if (it != g_hero_skins.end() && !it->second.empty())
-        e = &g_heroes[(size_t)it->second[0]];
-    return HeroLabel(id, e);
 }
 
 static void LoadCatalog()
@@ -1091,19 +1085,6 @@ static void ProcessBind()
     if (!g_bind_armed)
         return;
     CaptureBind(found);
-}
-
-static bool CheckU8(const char *label, uint8_t &v)
-{
-    bool b = v != 0;
-    if (CiyEUi::Toggle(label, &b, ImGui::GetContentRegionAvail().x))
-    {
-        v = b ? 1 : 0;
-        g_cfg_dirty = true;
-        return true;
-    }
-
-    return false;
 }
 
 static bool FlagCheck(const char *label, uint32_t flag)
@@ -2683,7 +2664,6 @@ static DWORD WINAPI UnloadWorker(LPVOID)
     Log("overlay unloaded cleanly");
     Sleep(200);
     FreeLibraryAndExitThread(g_hmodule, 0);
-    return 0;
 }
 
 static void SafeExitCheatAndGame()
@@ -3690,7 +3670,6 @@ static DWORD WINAPI RecoilControlSystemWorker(LPVOID)
     return 0;
 }
 
-#ifndef CIYE_MENU_PREVIEW
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
 {
     if (reason == DLL_PROCESS_ATTACH)
@@ -3707,4 +3686,3 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
 
     return TRUE;
 }
-#endif

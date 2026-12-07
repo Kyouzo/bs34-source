@@ -1,0 +1,18 @@
+[package]
+name = "bs-loader"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "bs_loader"
+path = "src/main.rs"
+
+[features]
+default = ["embed-manifest"]
+embed-manifest = []
+
+[dependencies]
+bs-core = { workspace = true }

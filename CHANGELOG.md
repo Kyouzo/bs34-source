@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Replace the Rust/hudhook overlay with the C++ ImGui `bs_overlay.dll` (MinHook Present hook) and inject it with `LoadLibraryW`: a manually mapped image has no loader TLS slot, which broke the overlay's MSVC magic statics and `thread_local` Present guard. `--manual-map` keeps the old path. The UDP 47200 state feed and `root.txt` remain the only boundary between Rust and the UI.
+- Rewrite the overlay `Log()` to open the file per call with `FILE_SHARE_READ|WRITE`, so `overlay_log.txt` can be tailed while the game runs.
+- Add `build.ps1`: Python tests, `cargo build --workspace --release`, the CMake `bs_overlay` target and `package.ps1` in one step.
+- Remove the retired `bs-overlay` crate, the unused C++ loader helpers (`src/common/inject_common.hpp`, `src/common/string_utils.hpp`) and the hudhook/imgui/once_cell workspace dependencies.
+- Port the loader and Python bridge to a single Rust workspace (`bs-core`, `bs-loader`, `bs-pyexec`, `bs-pack`, edition 2024). Retire the C++ loader, the unused kernel injection path and the vendored mapper.
+- Resolve the bridge's `PyGILState_Ensure`, `PyGILState_Release` and `PyRun_SimpleStringFlags` by byte-signature scan of the mapped executable, with executable-section validation and `pyexec\bridge_log.txt` diagnostics. Keep `--py-offsets` / `bridge.ini` as an explicit override and fail closed when no candidate is executable.
+- Package the Rust loader with `bs_pack`: `CiyE_Loader.exe` embeds the bridge, overlay and runtime Python files, and stages them under `%TEMP%\CiyE_BSLoader`.
+
 - Recognize remote CombatAvatar variants in custom rooms, prefer cur_maxhp for current maximum health, and resolve the active local combat avatar before stale avatar references. Add regression coverage; all 143 Python tests pass. The user confirmed the updated build works in game.
 - Package the Release loader as one portable CiyE.exe with eight embedded payload files; verify embedded scripts match the runtime source.
 - Add a saved FOV color picker to Aim, reusing an unused config slot without changing the 160-byte layout. Migrate older configs to the existing blue color. Keep the original FOV projection; the scaled-preview change was withdrawn at the user's request.

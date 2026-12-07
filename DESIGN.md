@@ -93,7 +93,7 @@ components:
 
 A compact native Windows control surface adapted from the user-supplied 34Cheat UI source. Charcoal surfaces, a lavender accent, a cube mark and restrained line icons connect the menu and loader while retaining CiyE branding and Blood Strike feature content.
 
-This refresh merges the earlier interface constraints with the UI reference implementation in `reference/34Cheat-UI`. The six donor files are retained under `reference/34Cheat-UI`. The donor uses Direct2D and depends on unavailable original project headers; the implemented port uses the existing Win32/DirectX 11 ImGui backend. Shared style and widgets live in `bs-cheat/src/ui_theme.h`; menu and loader composition live in `overlay.cpp` and `loader.cpp`.
+This refresh merges the earlier interface constraints with the UI reference implementation in `reference/34Cheat-UI`. The six donor files are retained under `reference/34Cheat-UI`. The donor uses Direct2D and depends on unavailable original project headers; the implemented port uses the existing Win32/DirectX 11 ImGui backend. Shared style, theme application and menu composition live in `src/overlay/overlay.cpp`. The loader is a Rust console front end (`crates/bs-loader`); the D2D loader surface described below is historical.
 
 **Key Characteristics:**
 
@@ -104,7 +104,7 @@ This refresh merges the earlier interface constraints with the UI reference impl
 
 ## Colors
 
-The frontmatter records the current shared C++ constants and supersedes the earlier screenshot-derived palette. Accent marks navigation icons, selected tabs, switches, sliders and the primary action. Text and muted serve primary and supporting labels; tertiary is a quieter neutral. Ground separates the rail and loader backdrop from surface content. Elevated defines controls and the selected navigation row; border defines narrow divisions. On-accent supplies dark contrast within lavender marks; primary-label and primary-hover record the loader action overrides. Success, danger and warning communicate real state.
+The frontmatter records the shared theme constants and supersedes the earlier screenshot-derived palette. Accent marks navigation icons, selected tabs, switches, sliders and the primary action. Text and muted serve primary and supporting labels; tertiary is a quieter neutral. Ground separates the rail and loader backdrop from surface content. Elevated defines controls and the selected navigation row; border defines narrow divisions. On-accent supplies dark contrast within lavender marks; primary-label and primary-hover record the loader action overrides. Success, danger and warning communicate real state.
 
 ## Typography
 
@@ -152,10 +152,10 @@ Source inspection and MSVC `/Zs` syntax checks of overlay and loader are the val
 
 ## In-game menu: ImGui / Direct3D 11
 
-The in-game menu uses ImGui exclusively. Its overlay target does not compile Menu34/D2D sources or link d2d1/dwrite; the loader keeps its existing renderer, source and style. Menu styling is isolated in `src/menu_theme.h`, while the loader continues to use `src/ui_theme.h` and its D2D renderer.
+The in-game menu uses ImGui exclusively and does not link d2d1/dwrite. Menu styling is isolated in `src/overlay/overlay.cpp`. The loader is a console front end and has no in-process UI.
 
 Menu-only tokens: accent #35C6D9 (saved theme may override it), text #E9EFF7, secondary #99A9BC, rail #0D1117, window #10151D, panels approximately #151B25, controls #1C2430 and borders #27313E. Body text is 14px, section headings 14px semibold and page titles 22px. Default window is 960 × 680, minimum normally 820 × 560; rail width is 188px with 42px rows and a 48px step. Main content scrolls independently per tab. Panel groups use content-driven height with 18px horizontal padding, and columns have a 24px gap. No sidebar footer is added.
 
 Visuals groups elements, filters, style and collapsible colors. Aim groups targeting, activation, tracking/humanization and recoil. Settings preserves saving, accent themes, Reduced Motion and session controls. Skin browsing and Inventory continue through the established ImGui flow. Switches and sliders keep native keyboard input; human smoothing is visibly disabled when Humanize is off.
 
-Real render captures for four tabs at default and compact sizes live in `.impeccable/review/imgui-menu/`. The isolated `bs_menu_preview` target includes the actual menu code and renders through D3D11 WARP without game hooks or user config loading; skin data in those images is a fixture. Loader source/style/renderer hashes and the loader executable base were verified unchanged when packaging. Game-session visual behavior remains unverified.
+Real render captures for four tabs at default and compact sizes live in `.impeccable/review/imgui-menu/`. They came from the retired C++ `bs_menu_preview` target, which rendered through D3D11 WARP without game hooks or user config loading; skin data in those images is a fixture. The C++ overlay is verified by the CMake build and live game use. Game-session visual behavior remains unverified for those historical captures.

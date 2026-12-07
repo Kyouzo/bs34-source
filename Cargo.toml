@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bs-core",
+    "crates/bs-loader",
+    "crates/bs-pack",
+    "crates/bs-pyexec",
+]
+
+[workspace.package]
+version = "34.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "proprietary"
+
+[workspace.dependencies]
+bs-core = { path = "crates/bs-core" }
+bytemuck = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

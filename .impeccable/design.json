@@ -231,12 +231,12 @@
         "purpose": "Native menu ambient shadow; t=i/8, i=8..1."
       }
     ],
-    "nativeSource": "src/ui_theme.h; src/overlay.cpp; src/loader.cpp",
-    "validation": "Source inspection and reported MSVC /Zs syntax checks only; no build, launch or rendered validation.",
+    "nativeSource": "src/overlay/menu_theme.h; src/overlay/overlay.cpp",
+    "validation": "CMake Release build of bs_overlay plus live in-game use; historical menu renders came from the retired preview target.",
     "previewNote": "HTML/CSS translations support design-panel inspection. Focus outlines are preview affordances; native ImGui owns runtime focus. Synthesized ramps are non-normative.",
     "imguiMenu": {
       "renderer": "ImGui + Direct3D 11",
-      "source": "src/menu_theme.h",
+      "source": "src/overlay/menu_theme.h",
       "loaderUnchanged": true,
       "colors": {
         "accent": "#35C6D9",
