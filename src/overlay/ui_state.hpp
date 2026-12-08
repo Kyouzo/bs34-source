@@ -300,6 +300,7 @@ struct BsUi {
     bool predict = false;
     bool recoil = false;
     bool boneHead = true, boneNeck = true, boneBody = false;
+    int boneSel = 0; // 0 head, 1 neck, 2 body — the dropdown's single source
     float aimFov = 10.f;
     float aimSmooth = 0.35f;
     float aimMaxDist = 300.f;
@@ -338,6 +339,12 @@ struct BsUi {
     bool  autoSkin = false;
     bool  skinCurrent = false;
     std::string skinError;
+
+    // Movement (pyexec\bs_movement.py); mirrors OPT_MOVE_* in cfg.reserved
+    bool fly = false;
+    bool highJump = false;
+    bool speedhack = false;
+    bool telekill = false;
 
     // Python tab
     bool pyRunning = false;

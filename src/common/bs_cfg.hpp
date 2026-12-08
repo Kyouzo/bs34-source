@@ -95,6 +95,14 @@ inline constexpr uint32_t OPT_FOV_COLOR_SET = 1u << 4;
 inline constexpr uint32_t OPT_AIM_HEAD = 1u << 8;
 inline constexpr uint32_t OPT_AIM_NECK = 1u << 9;
 inline constexpr uint32_t OPT_AIM_BODY = 1u << 10;
+// Movement family. Read by pyexec\bs_movement.py out of the free `reserved`
+// bits; the overlay only writes them, the module owns the behaviour.
+inline constexpr uint32_t OPT_MOVE_FLY      = 1u << 11;
+inline constexpr uint32_t OPT_MOVE_HIGHJUMP = 1u << 12;
+// 1u << 13 retired: fast parachute removed. The bit stays vacant so saved
+// configs keep their existing meaning.
+inline constexpr uint32_t OPT_MOVE_SPEED    = 1u << 14;
+inline constexpr uint32_t OPT_MOVE_TELEKILL = 1u << 15;
 inline constexpr uint32_t OPT_AIM_BONE_MASK = OPT_AIM_HEAD | OPT_AIM_NECK | OPT_AIM_BODY;
 static_assert((OPT_AIM_SILENT & (OPT_AIM_IGNORE_KNOCKED | OPT_AIM_BONES_SET | OPT_ESP_RADAR |
                                OPT_FOV_COLOR_SET | OPT_AIM_BONE_MASK)) == 0);

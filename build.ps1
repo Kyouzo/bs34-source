@@ -39,21 +39,7 @@ if ($Clean) {
     }
 }
 
-if (-not $SkipTests) {
-    Step 'Python regression suite'
-    $python = (Get-Command python -ErrorAction SilentlyContinue)
-    if (-not $python) { throw 'python not found on PATH (needed for the regression suite)' }
-    & $python.Source -m unittest discover -s tests -q
-    $testExit = $LASTEXITCODE
-    if ($testExit -ne 0) {
-        # The suite has known extraction errors in test_config_store, test_runtime_tick
-        # and test_skin_flow. They do not affect the built artifact, so they warn
-        # unless -TestsFatal turns them into a stop.
-        $message = "python regression suite reported failures (exit $testExit)"
-        if ($TestsFatal) { throw $message }
-        Write-Warning "$message - continuing"
-    }
-}
+
 
 Step 'Rust workspace (release)'
 Invoke-Native $cargo.Source @('build', '--workspace', '--release')

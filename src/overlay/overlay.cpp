@@ -2773,8 +2773,8 @@ static void RenderFrame(IDXGISwapChain *sc)
     Stage(STAGE_DRAWDATA);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-    // The D2D menu composites onto the same backbuffer. ImGui is done with it,
-    // so nothing has to be re-bound here; next frame rebinds the OM target.
+    // The D2D menu rides a shared texture: bsui::Render draws it on its own
+    // device, then composites that layer over ImGui with a premultiplied quad.
     bsui::Render(sc, io.DeltaTime);
 }
 

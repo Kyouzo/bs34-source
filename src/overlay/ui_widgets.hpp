@@ -4,6 +4,7 @@
 // ================================================================================
 
 #pragma once
+#include "ui_logo.hpp"
 #include "ui_renderer.hpp"
 #include "ui_state.hpp"
 #include <cmath>
@@ -242,6 +243,7 @@ inline bool toggleSwitch(Renderer& r, AppState& st, const InputState& inp,
 
     if (hov && inp.leftPressed) {
         val = !val;
+        melora::DiagNote("bsui: toggle %s -> %d", id.c_str(), val ? 1 : 0);
         return true;
     }
     return false;
@@ -287,9 +289,9 @@ inline void sectionHeaderToggle(Renderer& r, AppState& st, const InputState& inp
 inline void featureToggleRow(Renderer& r, AppState& st, const InputState& inp,
                              const std::string& id, const std::string& label, bool& val,
                              float x, float& y, float w, float alpha = 1.f,
-                             bool hasDots = false, Color* swatchCol = nullptr) {
+                             bool hasDots = false, Color* swatchCol = nullptr,
+                             float rowH = 38.f, float rowGap = 6.f) {
     const auto& th = st.theme;
-    const float rowH = 38.f;
     bool canAct = !blocked(st) && alpha > 0.5f;
 
     Rect row = { x, y, w, rowH };
@@ -319,7 +321,7 @@ inline void featureToggleRow(Renderer& r, AppState& st, const InputState& inp,
         }
     }
 
-    y += rowH + 6.f;
+    y += rowH + rowGap;
 }
 
 // =========================================================================
@@ -330,9 +332,9 @@ inline bool sliderRow(Renderer& r, AppState& st, const InputState& inp,
                       float& val, float minV, float maxV,
                       const char* fmt, const std::string& unitSuffix,
                       float x, float& y, float w, float alpha = 1.f,
-                      float barOffset = 152.f, float barW = 186.f) {
+                      float barOffset = 152.f, float barW = 186.f,
+                      float rowH = 38.f, float rowGap = 6.f) {
     const auto& th = st.theme;
-    const float rowH = 38.f;
     bool canAct = !blocked(st) && alpha > 0.5f;
 
     Rect track = { x + barOffset, y + (rowH - 6.f) * 0.5f, barW, 6.f };
@@ -378,7 +380,7 @@ inline bool sliderRow(Renderer& r, AppState& st, const InputState& inp,
             (active ? th.textBright : th.textBody).withAlpha(alpha), Font::Body14Med, Align::Right);
     }
 
-    y += rowH + 6.f;
+    y += rowH + rowGap;
     return changed;
 }
 
@@ -390,9 +392,9 @@ inline bool rangeSliderRow(Renderer& r, AppState& st, const InputState& inp,
                            float& minVal, float& maxVal, float minLim, float maxLim,
                            const std::string& unitSuffix,
                            float x, float& y, float w, float alpha = 1.f,
-                           float barOffset = 152.f, float barW = 186.f) {
+                           float barOffset = 152.f, float barW = 186.f,
+                           float rowH = 38.f, float rowGap = 6.f) {
     const auto& th = st.theme;
-    const float rowH = 38.f;
     bool canAct = !blocked(st) && alpha > 0.5f;
 
     Rect track = { x + barOffset, y + (rowH - 6.f) * 0.5f, barW, 6.f };
@@ -445,7 +447,7 @@ inline bool rangeSliderRow(Renderer& r, AppState& st, const InputState& inp,
     r.drawText(buf, { valAreaX, y, std::max(10.f, valAreaW - uw - 4.f), rowH },
         (active ? th.textBright : th.textBody).withAlpha(alpha), Font::Body14Med, Align::Right);
 
-    y += rowH + 6.f;
+    y += rowH + rowGap;
     return changed;
 }
 
@@ -456,9 +458,9 @@ inline void dropdownRow(Renderer& r, AppState& st, const InputState& inp,
                         const std::string& id, const std::string& label,
                         int& val, const std::vector<std::string>& opts,
                         float x, float& y, float w, float alpha = 1.f,
-                        float boxOffset = 152.f) {
+                        float boxOffset = 152.f,
+                        float rowH = 38.f, float rowGap = 6.f) {
     const auto& th = st.theme;
-    const float rowH = 38.f;
     bool canAct = !blocked(st) && alpha > 0.5f;
 
     r.drawText(label, { x, y, boxOffset - 10.f, rowH }, th.textBody.withAlpha(alpha), Font::Body14, Align::Left, true);
@@ -479,16 +481,16 @@ inline void dropdownRow(Renderer& r, AppState& st, const InputState& inp,
         openDropdown(st, id, &val, opts, box.x, box.bottom() + 4.f, box.w);
     }
 
-    y += rowH + 6.f;
+    y += rowH + rowGap;
 }
 
 inline void hitboxRow(Renderer& r, AppState& st, const InputState& inp,
                       const std::string& id, const std::string& label,
                       bool& h0, bool& h1, bool& h2, bool& h3, bool& h4,
                       float x, float& y, float w, float alpha = 1.f,
-                      float boxOffset = 152.f) {
+                      float boxOffset = 152.f,
+                      float rowH = 38.f, float rowGap = 6.f) {
     const auto& th = st.theme;
-    const float rowH = 38.f;
     bool canAct = !blocked(st) && alpha > 0.5f;
 
     r.drawText(label, { x, y, boxOffset - 10.f, rowH }, th.textBody.withAlpha(alpha), Font::Body14, Align::Left, true);
@@ -509,7 +511,7 @@ inline void hitboxRow(Renderer& r, AppState& st, const InputState& inp,
         openMultiHitbox(st, id, &h0, &h1, &h2, &h3, &h4, box.x, box.bottom() + 4.f, box.w);
     }
 
-    y += rowH + 6.f;
+    y += rowH + rowGap;
 }
 
 inline bool glassButton(Renderer& r, AppState& st, const InputState& inp,
@@ -602,7 +604,8 @@ inline void renderPopup(Renderer& r, AppState& st, const InputState& rawInp) {
     }
     else if (st.popup.kind == PopupKind::ProfileMenu) {
         r.fillCircle(box.x + 30.f, box.y + 32.f, 16.f, th.accent.withAlpha(a));
-        r.drawText("BS", { box.x + 14.f, box.y + 16.f, 32.f, 32.f }, Color::FromHex(0xFFFFFF, a), Font::Avatar14, Align::Center);
+        r.drawBitmapBGRA(logo::kLogoBGRA, logo::kLogoW, logo::kLogoH,
+                         {box.x + 30.f - 15.5f, box.y + 32.f - 15.5f, 31.f, 31.f}, a);
         r.drawText("blood strike", { box.x + 56.f, box.y + 15.f, 130.f, 20.f }, th.textBright.withAlpha(a), Font::Body14Med, Align::Left);
         r.drawText("session controls", { box.x + 56.f, box.y + 34.f, 140.f, 18.f }, th.textMuted.withAlpha(a), Font::Sub12, Align::Left);
         r.drawLine(box.x + 14.f, box.y + 62.f, box.right() - 14.f, box.y + 62.f, Color::FromRGB(255, 255, 255, 24).mulAlpha(a), 1.f);

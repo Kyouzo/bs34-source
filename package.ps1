@@ -25,7 +25,7 @@ $spoofer = Join-Path $root 'build-cpp\bin\bs_spoofer.dll'
 if (-not (Test-Path -LiteralPath $spoofer)) {
     throw 'Missing build-cpp\bin\bs_spoofer.dll (cmake --build build-cpp --config Release --target bs_spoofer)'
 }
-foreach ($f in @('pyexec\cmd.py', 'pyexec\bs_runtime.py')) {
+foreach ($f in @('pyexec\cmd.py', 'pyexec\bs_runtime.py', 'pyexec\bs_movement.py')) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $f))) {
         throw "Missing $f"
     }
@@ -44,7 +44,8 @@ Copy-Item -LiteralPath (Join-Path $rel 'bs_loader.exe') -Destination $loader
     --file "bs_overlay.dll=$overlay" `
     --file "bs_spoofer.dll=$spoofer" `
     --file "pyexec\cmd.py=$(Join-Path $root 'pyexec\cmd.py')" `
-    --file "pyexec\bs_runtime.py=$(Join-Path $root 'pyexec\bs_runtime.py')"
+    --file "pyexec\bs_runtime.py=$(Join-Path $root 'pyexec\bs_runtime.py')" `
+    --file "pyexec\bs_movement.py=$(Join-Path $root 'pyexec\bs_movement.py')"
 if ($LASTEXITCODE -ne 0) {
     throw "bs_pack failed with exit code $LASTEXITCODE"
 }

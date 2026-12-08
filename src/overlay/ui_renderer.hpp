@@ -18,6 +18,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <cmath>
@@ -26,6 +27,29 @@
 namespace melora {
 
 using Microsoft::WRL::ComPtr;
+
+// Set by the host to route D2D init diagnostics into its log. Receives a
+// complete preformatted line; nullptr keeps diagnostics silent.
+inline void (*DiagLog)(const char *) = nullptr;
+
+inline void DiagStage(const char *stage, HRESULT hr)
+{
+    if (!DiagLog) return;
+    char buf[192];
+    sprintf_s(buf, "bsui: %s hr=%08lx", stage, static_cast<unsigned long>(hr));
+    DiagLog(buf);
+}
+
+inline void DiagNote(const char *fmt, ...)
+{
+    if (!DiagLog) return;
+    char buf[192];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    DiagLog(buf);
+}
 
 enum class Font : int {
     Sub12 = 0,      // 11.8px Regular (Russian subtitles, hints)
@@ -57,15 +81,38 @@ public:
     ComPtr<ID3D11Texture2D> offscreenTex;
     ComPtr<ID2D1Bitmap1> targetBmp;
 
+    // Cross-device presentation: the private D3D11 device renders into this
+    // keyed-mutex texture; the game device opens it and samples it.
+    ComPtr<IDXGIKeyedMutex> sharedMutex;
+    HANDLE sharedHnd = nullptr;
+
     // Offscreen backdrop buffer + real Direct2D 1.1 Gaussian Blur Effect!
     ComPtr<ID2D1Bitmap1> bgBmp;
     ComPtr<ID2D1Effect> blurEffect;
     UINT surfaceW = 0, surfaceH = 0;
 
+    // Game back buffer mirror: the host copies the scene into this shared
+    // texture, D2D blurs it as the glass input. Producer (game) keys 0 -> 1,
+    // consumer (this device) keys 1 -> 0.
+    ComPtr<ID3D11Texture2D> captureTex;
+    ComPtr<IDXGIKeyedMutex> captureMutex;
+    ComPtr<ID2D1Bitmap1> captureBmp;
+    HANDLE captureHnd = nullptr;
+    UINT captureW = 0, captureH = 0;
+    bool blurSourceValid = false;
+
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<IDWriteTextFormat> fonts[(int)Font::Count];
+
+    // Embedded raster assets (premultiplied BGRA). The source pointer doubles as
+    // the cache key: one bitmap per distinct array.
+    ComPtr<ID2D1Bitmap1> assetBmp;
+    const uint8_t* assetSrc = nullptr;
     int clipDepth = 0;
 
+    // Direct2D needs a device created with D3D11_CREATE_DEVICE_BGRA_SUPPORT:
+    // the engine's device has no such flag, so D2D1CreateDevice returns
+    // E_INVALIDARG for it. Own a private device and share the result instead.
     bool initDevice() {
         if (!initFactories()) return false;
 
@@ -77,40 +124,51 @@ public:
             hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, 4,
                 D3D11_SDK_VERSION, &d3dDevice, nullptr, &d3dCtx);
         }
-        if (FAILED(hr)) return false;
+        if (FAILED(hr) || !d3dDevice || !d3dCtx) {
+            DiagStage("D3D11CreateDevice(BGRA)", hr);
+            return false;
+        }
 
         return initFromExisting(d3dDevice.Get(), d3dCtx.Get());
     }
 
-    // Attach to the host's already-created D3D11 device (swapchain is managed by ImGui/host).
-    bool initFromDevice(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
-        if (!dev || !ctx) return false;
-        if (!initFactories()) return false;
-        d3dDevice = dev;   // ComPtr assignment AddRefs, no leak
-        d3dCtx = ctx;
-        return initFromExisting(dev, ctx);
-    }
-
+    // Direct2D cannot attach to the host device (see initDevice), so this
+    // renderer always owns its device. Kept private: attaching to a device
+    // without BGRA support fails with E_INVALIDARG and there is no fallback.
 private:
     bool initFactories() {
         if (!d2dFactory) {
             D2D1_FACTORY_OPTIONS opts = {};
-            if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &opts, &d2dFactory)))
+            HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &opts, &d2dFactory);
+            if (FAILED(hr)) {
+                DiagStage("D2D1CreateFactory", hr);
                 return false;
+            }
         }
         if (!dwriteFactory) {
-            if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()))))
+            HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                reinterpret_cast<IUnknown**>(dwriteFactory.GetAddressOf()));
+            if (FAILED(hr)) {
+                DiagStage("DWriteCreateFactory", hr);
                 return false;
+            }
         }
         return true;
     }
 
     bool initFromExisting(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
         (void)ctx;
-        if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&dxgiDevice)))) return false;
-        if (FAILED(d2dFactory->CreateDevice(dxgiDevice.Get(), &d2dDevice))) return false;
-        if (FAILED(d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc))) return false;
+        HRESULT hr = dev->QueryInterface(IID_PPV_ARGS(&dxgiDevice));
+        if (FAILED(hr)) { DiagStage("QI IDXGIDevice", hr); return false; }
+        hr = d2dFactory->CreateDevice(dxgiDevice.Get(), &d2dDevice);
+        if (FAILED(hr)) { DiagStage("D2D CreateDevice", hr); return false; }
+        hr = d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc);
+        if (FAILED(hr)) { DiagStage("D2D CreateDeviceContext", hr); return false; }
+
+        // A context created from a device inherits the desktop DPI (120 at 125 %
+        // scaling), but every rect in this UI is authored in physical pixels.
+        // Pin it to 96 so one DIP is one pixel and the layout lands as drawn.
+        dc->SetDpi(96.f, 96.f);
 
         dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush);
         dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -219,32 +277,132 @@ public:
         return bindSwapChainTarget(w, h);
     }
 
-    bool createOffscreenTarget(UINT w, UINT h) {
-        releaseTargets();
+    // Texture shared with the host device: D2D draws here, the host samples it.
+    // Keyed mutex protocol: producer 0 -> 1, consumer 1 -> 0.
+    bool createSharedTarget(UINT w, UINT h) {
+        releaseSharedTarget();
         D3D11_TEXTURE2D_DESC td = {};
-        td.Width = w; td.Height = h;
-        td.MipLevels = 1; td.ArraySize = 1;
+        td.Width = std::max<UINT>(1, w);
+        td.Height = std::max<UINT>(1, h);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
         td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         td.SampleDesc.Count = 1;
         td.Usage = D3D11_USAGE_DEFAULT;
         td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        if (FAILED(d3dDevice->CreateTexture2D(&td, nullptr, &offscreenTex))) return false;
+        td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+        HRESULT hr = d3dDevice->CreateTexture2D(&td, nullptr, &offscreenTex);
+        if (FAILED(hr) || !offscreenTex) {
+            DiagStage("CreateTexture2D(shared)", hr);
+            return false;
+        }
+        if (FAILED(offscreenTex.As(&sharedMutex)) || !sharedMutex)
+            return false;
+        ComPtr<IDXGIResource> res;
+        if (FAILED(offscreenTex.As(&res)) || FAILED(res->GetSharedHandle(&sharedHnd)) || !sharedHnd)
+        {
+            sharedHnd = nullptr;
+            return false;
+        }
 
         ComPtr<IDXGISurface> surf;
-        if (FAILED(offscreenTex.As(&surf))) return false;
+        if (FAILED(offscreenTex.As(&surf)))
+            return false;
         D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
             D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
             96.f, 96.f);
-        if (FAILED(dc->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &targetBmp))) return false;
-        return createBackdropBitmap(w, h);
+        if (FAILED(dc->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &targetBmp)))
+            return false;
+        return createBackdropBitmap(td.Width, td.Height);
     }
 
-    void releaseTargets() {
+    void releaseSharedTarget() {
         if (dc) dc->SetTarget(nullptr);
         targetBmp.Reset();
         bgBmp.Reset();
+        sharedMutex.Reset();
         offscreenTex.Reset();
+        sharedHnd = nullptr;
+        surfaceW = surfaceH = 0;
+    }
+
+    // Waits are bounded: a missed frame beats a Present-thread deadlock.
+    bool acquireShared() { return sharedMutex && SUCCEEDED(sharedMutex->AcquireSync(0, 16)); }
+    void releaseShared() {
+        if (!sharedMutex) return;
+        if (d3dCtx) d3dCtx->Flush();
+        sharedMutex->ReleaseSync(1);
+    }
+
+    // Shared mirror of the game's back buffer, created here and sampled by D2D.
+    // The format follows the swap chain so the host can CopyResource into it.
+    bool createCaptureSource(DXGI_FORMAT fmt, UINT w, UINT h) {
+        releaseCaptureSource();
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = std::max<UINT>(1, w);
+        td.Height = std::max<UINT>(1, h);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = fmt;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+        HRESULT hr = d3dDevice->CreateTexture2D(&td, nullptr, &captureTex);
+        if (FAILED(hr) || !captureTex) {
+            DiagStage("CreateTexture2D(capture)", hr);
+            return false;
+        }
+        if (FAILED(captureTex.As(&captureMutex)) || !captureMutex)
+            return false;
+        ComPtr<IDXGIResource> res;
+        if (FAILED(captureTex.As(&res)) || FAILED(res->GetSharedHandle(&captureHnd)))
+            return false;
+
+        ComPtr<IDXGISurface> surf;
+        if (FAILED(captureTex.As(&surf)))
+            return false;
+        // Source-only bitmap: no CANNOT_DRAW flag, no render target bind needed.
+        // IGNORE keeps the swap chain's alpha from darkening the blur; the
+        // premultiplied mode is the measured fallback.
+        D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(fmt, D2D1_ALPHA_MODE_IGNORE),
+            96.f, 96.f);
+        hr = dc->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &captureBmp);
+        if (FAILED(hr)) {
+            bp.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+            hr = dc->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &captureBmp);
+        }
+        if (FAILED(hr) || !captureBmp) {
+            DiagStage("CreateBitmapFromDxgiSurface(capture)", hr);
+            releaseCaptureSource();
+            return false;
+        }
+        captureW = td.Width;
+        captureH = td.Height;
+        return true;
+    }
+
+    void releaseCaptureSource() {
+        captureBmp.Reset();
+        captureMutex.Reset();
+        captureTex.Reset();
+        captureHnd = nullptr;
+        captureW = captureH = 0;
+    }
+
+    bool acquireCapture() { return captureMutex && SUCCEEDED(captureMutex->AcquireSync(1, 16)); }
+    void releaseCapture() {
+        if (!captureMutex) return;
+        if (d3dCtx) d3dCtx->Flush();
+        captureMutex->ReleaseSync(0);
+    }
+
+    void releaseTargets() {
+        releaseSharedTarget();
+        releaseCaptureSource();
         swapChain.Reset();
     }
 
@@ -275,12 +433,13 @@ public:
         dc->EndDraw();
     }
 
-    // Begin main frame on screen/offscreen target, immediately blitting the sharp backdrop first
+    // Begin main frame on the private shared target. It is a transparent layer,
+    // not the game's back buffer, so it starts cleared every frame.
     void beginMain(float uiScale) {
         dc->SetTarget(targetBmp.Get());
         dc->BeginDraw();
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
-        if (bgBmp) dc->DrawBitmap(bgBmp.Get());
+        dc->Clear(D2D1::ColorF(0.f, 0.f, 0.f, 0.f));
         dc->SetTransform(D2D1::Matrix3x2F::Scale(uiScale, uiScale));
     }
 
@@ -293,7 +452,7 @@ public:
     void drawFrostedGlass(const Rect& r, float radius, float blurStdDev, float uiScale,
                           const Color& tintTop, const Color& tintBot,
                           const Color& rimTopLeft, const Color& rimBotRight, float alpha = 1.f) {
-        if (!dc || !bgBmp || alpha <= 0.01f) return;
+        if (!dc || alpha <= 0.01f) return;
 
         ComPtr<ID2D1RoundedRectangleGeometry> rrGeo;
         if (FAILED(d2dFactory->CreateRoundedRectangleGeometry(
@@ -312,16 +471,23 @@ public:
             D2D1::IdentityMatrix(), alpha, nullptr, D2D1_LAYER_OPTIONS1_NONE);
         dc->PushLayer(lp, nullptr);
 
-        // Blit real-time Gaussian-blurred backdrop aligned 1:1 in physical pixel space!
-        if (blurEffect && blurStdDev > 0.5f) {
-            blurEffect->SetInput(0, bgBmp.Get());
-            blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blurStdDev * uiScale);
+        // Blit real-time Gaussian-blurred game scene aligned 1:1 in physical pixels!
+        if (blurEffect && captureBmp && blurSourceValid && blurStdDev > 0.5f) {
+            // The capture follows the back buffer (a render-scale resolution),
+            // so scale the image up to the target and keep the radius in DIPs.
+            const float kx = static_cast<float>(captureW) / static_cast<float>(std::max<UINT>(1, surfaceW));
+            const float ky = static_cast<float>(captureH) / static_cast<float>(std::max<UINT>(1, surfaceH));
+            const float k = std::max(0.01f, std::min(kx, ky));
+
+            blurEffect->SetInput(0, captureBmp.Get());
+            blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blurStdDev * uiScale * k);
             blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
             blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED);
 
             D2D1_MATRIX_3X2_F saved;
             dc->GetTransform(&saved);
-            dc->SetTransform(D2D1::Matrix3x2F::Identity());
+            // Screen image, not UI geometry: fill the target exactly once.
+            dc->SetTransform(D2D1::Matrix3x2F::Scale(1.f / kx, 1.f / ky));
             dc->DrawImage(blurEffect.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
             dc->SetTransform(saved);
         }
@@ -395,8 +561,7 @@ public:
         if (rad > 0.f) dc->FillRoundedRectangle(D2D1::RoundedRect(r.d2d(), rad, rad), grad.Get());
         else dc->FillRectangle(r.d2d(), grad.Get());
     }
-    void drawRadialGlow(float cx, float cy, float rx, float ry, const Color& inner, const Color& outer) {
-        if (!dc) return;
+    void drawRadialGlow(float cx, float cy, float rx, float ry, const Color& inner, const Color& outer) {        if (!dc) return;
         D2D1_GRADIENT_STOP stops[2] = { { 0.f, inner.d2d() }, { 1.f, outer.d2d() } };
         ComPtr<ID2D1GradientStopCollection> col;
         if (FAILED(dc->CreateGradientStopCollection(stops, 2, &col))) return;
@@ -450,8 +615,28 @@ public:
         dc->DrawGeometry(geo.Get(), brush.Get(), w, ss.Get());
     }
 
-    static std::wstring toWide(const std::string& s) {
-        if (s.empty()) return L"";
+    // Draws an embedded premultiplied-BGRA array (see ui_logo.hpp) scaled into
+    // dest. The bitmap is created once and reused for that same array.
+    void drawBitmapBGRA(const uint8_t* bgra, int w, int h, const Rect& dest, float opacity = 1.f) {
+        if (!dc || !bgra || w <= 0 || h <= 0 || opacity <= 0.001f) return;
+        if (assetSrc != bgra || !assetBmp)
+        {
+            assetBmp.Reset();
+            assetSrc = nullptr;
+            D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_NONE,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                96.f, 96.f);
+            if (FAILED(dc->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra,
+                                        (UINT32)w * 4, props, &assetBmp)))
+                return;
+            assetSrc = bgra;
+        }
+        D2D1_RECT_F d = dest.d2d();
+        dc->DrawBitmap(assetBmp.Get(), &d, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
+
+    static std::wstring toWide(const std::string& s) {        if (s.empty()) return L"";
         int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
         std::wstring ws(n, 0);
         MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &ws[0], n);

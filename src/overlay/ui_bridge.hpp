@@ -10,6 +10,8 @@
 // ============================================================================
 #pragma once
 
+#include <d3dcompiler.h>
+
 namespace bsui {
 
 using namespace melora;
@@ -25,10 +27,27 @@ struct Bridge {
     HWND hwnd = nullptr;
     ID3D11Device *device = nullptr;
 
-    // Composite target key: rebuild only when one of these changes.
-    IDXGISwapChain *scKey = nullptr;
-    UINT tw = 0, th = 0;
-    DXGI_FORMAT tf = DXGI_FORMAT_UNKNOWN;
+    // Shared D2D layer, opened on the game device for sampling.
+    ID3D11Texture2D *gameTex = nullptr;
+    ID3D11ShaderResourceView *srv = nullptr;
+    IDXGIKeyedMutex *gameMutex = nullptr;
+    ID3D11Device *texDevice = nullptr;
+    UINT texW = 0, texH = 0;
+
+    // Premultiplied fullscreen-triangle compositor on the game device.
+    ID3D11VertexShader *quadVs = nullptr;
+    ID3D11PixelShader *quadPs = nullptr;
+    ID3D11SamplerState *quadSampler = nullptr;
+    ID3D11BlendState *quadBlend = nullptr;
+    ID3D11RasterizerState *quadRs = nullptr;
+    bool quadFailed = false;
+
+    // Back buffer mirror, opened on the game device. The scene is copied here
+    // and the UI device blurs it behind the glass panels.
+    ID3D11Texture2D *gameCaptureTex = nullptr;
+    IDXGIKeyedMutex *gameCaptureMutex = nullptr;
+    UINT capW = 0, capH = 0;
+    DXGI_FORMAT capFmt = DXGI_FORMAT_UNKNOWN;
 
     bool prevLeft = false;
     bool prevRight = false;
@@ -36,6 +55,36 @@ struct Bridge {
     int builtPage = -1;
     int builtOwner = -1;
     int builtOwnerCount = -1;
+
+    void ReleaseCaptureGame()
+    {
+        if (gameCaptureMutex) { gameCaptureMutex->Release(); gameCaptureMutex = nullptr; }
+        if (gameCaptureTex) { gameCaptureTex->Release(); gameCaptureTex = nullptr; }
+        rnd.releaseCaptureSource();
+        capW = capH = 0;
+        capFmt = DXGI_FORMAT_UNKNOWN;
+    }
+
+    void ReleaseSurface()
+    {
+        if (srv) { srv->Release(); srv = nullptr; }
+        if (gameMutex) { gameMutex->Release(); gameMutex = nullptr; }
+        if (gameTex) { gameTex->Release(); gameTex = nullptr; }
+        rnd.releaseSharedTarget();
+        texDevice = nullptr;
+        texW = texH = 0;
+    }
+
+    ~Bridge()
+    {
+        ReleaseSurface();
+        ReleaseCaptureGame();
+        if (quadVs) quadVs->Release();
+        if (quadPs) quadPs->Release();
+        if (quadSampler) quadSampler->Release();
+        if (quadBlend) quadBlend->Release();
+        if (quadRs) quadRs->Release();
+    }
 };
 
 static Bridge *g_ui = nullptr;
@@ -148,6 +197,7 @@ inline void UiSyncFromCfg(bool first)
         return;
     AppState &st = g_ui->st;
     BsUi &b = st.bs;
+    const uint32_t prevFlags = g_cfg.flags;
 
     b.esp = Has(F_ESP);
     b.radar = HasOpt(OPT_ESP_RADAR);
@@ -202,6 +252,7 @@ inline void UiSyncFromCfg(bool first)
     b.boneHead = HasOpt(OPT_AIM_HEAD);
     b.boneNeck = HasOpt(OPT_AIM_NECK);
     b.boneBody = HasOpt(OPT_AIM_BODY);
+    b.boneSel = b.boneHead ? 0 : b.boneNeck ? 1 : b.boneBody ? 2 : 0;
     b.aimFov = g_cfg.aim_fov;
     b.aimSmooth = g_cfg.aim_smooth;
     b.aimMaxDist = g_cfg.aim_max_dist;
@@ -229,6 +280,11 @@ inline void UiSyncFromCfg(bool first)
     st.skinCatalogReady = g_catalog_ready;
     st.skinStatus = g_cfg_error.empty() ? g_inventory_error : g_cfg_error;
 
+    b.fly = HasOpt(OPT_MOVE_FLY);
+    b.highJump = HasOpt(OPT_MOVE_HIGHJUMP);
+    b.speedhack = HasOpt(OPT_MOVE_SPEED);
+    b.telekill = HasOpt(OPT_MOVE_TELEKILL);
+
     if (first)
     {
         b.scaleMul = 1.f;
@@ -236,6 +292,10 @@ inline void UiSyncFromCfg(bool first)
         b.glassAlpha = 1.f;
         b.bgPreset = 0;
         st.lastCfgSeq = g_cfg.seq;
+    }
+    else if (prevFlags != g_cfg.flags)
+    {
+        melora::DiagNote("bsui: cfg->ui flags %08x -> %08x seq=%u", prevFlags, g_cfg.flags, g_cfg.seq);
     }
 }
 
@@ -248,6 +308,7 @@ inline void UiSyncToCfg()
         return;
     AppState &st = g_ui->st;
     BsUi &b = st.bs;
+    const uint32_t prevFlags = g_cfg.flags;
 
     SetF(F_ESP, b.esp);
     SetOpt(OPT_ESP_RADAR, b.radar);
@@ -317,15 +378,21 @@ inline void UiSyncToCfg()
     SetF(F_RECOIL, b.recoil);
 
     {
-        bool head = b.boneHead, neck = b.boneNeck, body = b.boneBody;
-        if (!head && !neck && !body)
-            head = true;
+        // One bone at a time: the dropdown picks it, the OPT bits follow.
+        const int sel = std::clamp(b.boneSel, 0, 2);
+        const bool head = sel == 0, neck = sel == 1, body = sel == 2;
         SetOpt(OPT_AIM_HEAD, head);
         SetOpt(OPT_AIM_NECK, neck);
         SetOpt(OPT_AIM_BODY, body);
         SetOpt(OPT_AIM_BONES_SET, true);
-        if (b.boneHead != head)
-            b.boneHead = head;
+        b.boneHead = head;
+        b.boneNeck = neck;
+        b.boneBody = body;
+        if (g_cfg.aim_bone != sel)
+        {
+            g_cfg.aim_bone = sel;
+            g_cfg_dirty = true;
+        }
     }
 
     SetF32(g_cfg.aim_fov, std::clamp(b.aimFov, 1.f, 40.f));
@@ -350,6 +417,11 @@ inline void UiSyncToCfg()
             g_cfg_dirty = true;
         }
     }
+
+    SetOpt(OPT_MOVE_FLY, b.fly);
+    SetOpt(OPT_MOVE_HIGHJUMP, b.highJump);
+    SetOpt(OPT_MOVE_SPEED, b.speedhack);
+    SetOpt(OPT_MOVE_TELEKILL, b.telekill);
 
     bool prefsChanged = false;
     if (g_cfg.pad[0] != CFG_UI_TAG)
@@ -376,6 +448,8 @@ inline void UiSyncToCfg()
         ApplyMenuPreferences();
 
     st.lastCfgSeq = g_cfg.seq;
+    if (prevFlags != g_cfg.flags)
+        melora::DiagNote("bsui: ui->cfg flags %08x -> %08x seq=%u", prevFlags, g_cfg.flags, g_cfg.seq);
 }
 
 // ---------------------------------------------------------------------------
@@ -594,66 +668,231 @@ inline void PumpInput(float dt)
 }
 
 // ---------------------------------------------------------------------------
-// Composite target. The swapchain buffer is wrapped as an IDXGISurface and
-// bound as the D2D target every time (sc, w, h, format) changes.
+// Composite path.
+//
+// The engine's D3D11 device lacks D3D11_CREATE_DEVICE_BGRA_SUPPORT, so Direct2D
+// cannot attach to it (D2D1CreateDevice -> E_INVALIDARG, measured). The UI
+// renders on its own BGRA device into a keyed-mutex shared texture; this side
+// opens that texture on the game device and draws it with a premultiplied
+// fullscreen triangle after ImGui, which is where the old D2D layer sat.
 // ---------------------------------------------------------------------------
-inline bool PrepareTarget(IDXGISwapChain *sc)
+inline bool EnsureCompositePipeline(Bridge &b)
 {
-    if (!g_ui || !sc || !g_ui->rnd.dc)
+    if (b.quadPs)
+        return true;
+    if (b.quadFailed)
         return false;
 
-    Bridge &b = *g_ui;
+    static const char kSrc[] =
+        "Texture2D uiTex : register(t0);\n"
+        "SamplerState uiSmp : register(s0);\n"
+        "struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
+        "VSOut VSMain(uint id : SV_VertexID) {\n"
+        "    VSOut o;\n"
+        "    float2 uv = float2((id << 1) & 2, id & 2);\n"
+        "    o.uv = uv;\n"
+        "    o.pos = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);\n"
+        "    return o;\n"
+        "}\n"
+        "float4 PSMain(VSOut i) : SV_Target { return uiTex.Sample(uiSmp, i.uv); }\n";
 
-    ID3D11Texture2D *tex = nullptr;
-    if (FAILED(sc->GetBuffer(0, IID_PPV_ARGS(&tex))) || !tex)
-        return false;
-
-    DXGI_SWAP_CHAIN_DESC desc{};
-    if (FAILED(sc->GetDesc(&desc)))
+    ID3DBlob *vsBlob = nullptr;
+    ID3DBlob *psBlob = nullptr;
+    ID3DBlob *err = nullptr;
+    HRESULT hr = D3DCompile(kSrc, sizeof(kSrc) - 1, "bsui_composite", nullptr, nullptr,
+                            "VSMain", "vs_4_0", 0, 0, &vsBlob, &err);
+    if (err) { err->Release(); err = nullptr; }
+    if (FAILED(hr))
     {
-        tex->Release();
+        b.quadFailed = true;
+        Log("bsui: composite VS compile failed hr=%08lx", static_cast<unsigned long>(hr));
+        return false;
+    }
+    hr = D3DCompile(kSrc, sizeof(kSrc) - 1, "bsui_composite", nullptr, nullptr,
+                    "PSMain", "ps_4_0", 0, 0, &psBlob, &err);
+    if (err) { err->Release(); err = nullptr; }
+    if (SUCCEEDED(hr) && vsBlob && psBlob)
+        hr = g_device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(),
+                                          nullptr, &b.quadVs);
+    if (SUCCEEDED(hr))
+        hr = g_device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(),
+                                         nullptr, &b.quadPs);
+    if (vsBlob) vsBlob->Release();
+    if (psBlob) psBlob->Release();
+    if (FAILED(hr))
+    {
+        b.quadFailed = true;
+        Log("bsui: composite shaders failed hr=%08lx", static_cast<unsigned long>(hr));
         return false;
     }
 
-    const UINT w = std::max<UINT>(1, desc.BufferDesc.Width);
-    const UINT h = std::max<UINT>(1, desc.BufferDesc.Height);
-    const DXGI_FORMAT fmt = desc.BufferDesc.Format;
-
-    if (!b.rnd.targetBmp || b.scKey != sc || b.tw != w || b.th != h || b.tf != fmt)
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    hr = g_device->CreateSamplerState(&sd, &b.quadSampler);
+    if (FAILED(hr))
     {
-        ComPtr<IDXGISurface> surf;
-        if (FAILED(tex->QueryInterface(IID_PPV_ARGS(&surf))))
-        {
-            tex->Release();
-            return false;
-        }
-
-        b.rnd.targetBmp.Reset();
-        D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
-            D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-            D2D1::PixelFormat(fmt, D2D1_ALPHA_MODE_IGNORE));
-        const HRESULT hr = b.rnd.dc->CreateBitmapFromDxgiSurface(surf.Get(), &props, &b.rnd.targetBmp);
-        if (FAILED(hr) || !b.rnd.targetBmp)
-        {
-            b.scKey = nullptr;
-            b.tf = DXGI_FORMAT_UNKNOWN;
-            tex->Release();
-            return false;
-        }
-        b.scKey = sc;
-        b.tw = w;
-        b.th = h;
-        b.tf = fmt;
+        b.quadFailed = true;
+        return false;
     }
 
-    tex->Release();
-
-    if (!b.rnd.bgBmp || b.rnd.surfaceW != w || b.rnd.surfaceH != h)
+    // The D2D layer is premultiplied: ONE / INV_SRC_ALPHA, not ImGui's blend.
+    D3D11_BLEND_DESC bd{};
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    hr = g_device->CreateBlendState(&bd, &b.quadBlend);
+    if (FAILED(hr))
     {
-        if (!b.rnd.createBackdropBitmap(w, h))
-            return false;
+        b.quadFailed = true;
+        return false;
+    }
+
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID;
+    rd.CullMode = D3D11_CULL_NONE;
+    rd.DepthClipEnable = TRUE;
+    hr = g_device->CreateRasterizerState(&rd, &b.quadRs);
+    if (FAILED(hr))
+    {
+        b.quadFailed = true;
+        return false;
     }
     return true;
+}
+
+inline bool EnsureSurface(Bridge &b, UINT w, UINT h)
+{
+    w = std::max<UINT>(1, w);
+    h = std::max<UINT>(1, h);
+    if (b.srv && b.texDevice == g_device && b.texW == w && b.texH == h)
+        return true;
+
+    b.ReleaseSurface();
+    if (!b.rnd.createSharedTarget(w, h))
+        return false;
+    if (!b.rnd.sharedHnd)
+        return false;
+
+    if (FAILED(g_device->OpenSharedResource(b.rnd.sharedHnd, __uuidof(ID3D11Texture2D),
+                                            reinterpret_cast<void **>(&b.gameTex))) || !b.gameTex)
+    {
+        Log("bsui: OpenSharedResource failed");
+        b.ReleaseSurface();
+        return false;
+    }
+    if (FAILED(g_device->CreateShaderResourceView(b.gameTex, nullptr, &b.srv)) || !b.srv)
+    {
+        b.ReleaseSurface();
+        return false;
+    }
+    if (FAILED(b.gameTex->QueryInterface(IID_PPV_ARGS(&b.gameMutex))) || !b.gameMutex)
+    {
+        b.ReleaseSurface();
+        return false;
+    }
+    if (!EnsureCompositePipeline(b))
+    {
+        b.ReleaseSurface();
+        return false;
+    }
+
+    b.texDevice = g_device;
+    b.texW = w;
+    b.texH = h;
+    return true;
+}
+
+// Mirrors the swap chain buffer into a shared texture on the UI device. The
+// copy has to match the buffer size and format, so this follows the back buffer,
+// not the client rect (the 1334x750 render scale case).
+inline bool EnsureCapture(Bridge &b, IDXGISwapChain *sc)
+{
+    if (!sc || !g_device)
+        return false;
+    ID3D11Texture2D *back = nullptr;
+    if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back))) || !back)
+        return false;
+    D3D11_TEXTURE2D_DESC bd{};
+    back->GetDesc(&bd);
+    back->Release();
+    if (bd.Width == 0 || bd.Height == 0)
+        return false;
+
+    if (b.gameCaptureTex && b.gameCaptureMutex &&
+        b.capW == bd.Width && b.capH == bd.Height && b.capFmt == bd.Format)
+        return true;
+
+    b.ReleaseCaptureGame();
+    if (!b.rnd.createCaptureSource(bd.Format, bd.Width, bd.Height) || !b.rnd.captureHnd)
+    {
+        Log("bsui: capture source failed fmt=%u %ux%u", static_cast<unsigned>(bd.Format),
+            bd.Width, bd.Height);
+        return false;
+    }
+    if (FAILED(g_device->OpenSharedResource(b.rnd.captureHnd, __uuidof(ID3D11Texture2D),
+                                            reinterpret_cast<void **>(&b.gameCaptureTex))) || !b.gameCaptureTex)
+    {
+        Log("bsui: OpenSharedResource(capture) failed");
+        b.ReleaseCaptureGame();
+        return false;
+    }
+    if (FAILED(b.gameCaptureTex->QueryInterface(IID_PPV_ARGS(&b.gameCaptureMutex))) || !b.gameCaptureMutex)
+    {
+        b.ReleaseCaptureGame();
+        return false;
+    }
+    b.capW = bd.Width;
+    b.capH = bd.Height;
+    b.capFmt = bd.Format;
+    return true;
+}
+
+inline void CaptureBackbuffer(Bridge &b, IDXGISwapChain *sc)
+{
+    if (!b.gameCaptureTex || !b.gameCaptureMutex || !g_context)
+        return;
+    ID3D11Texture2D *back = nullptr;
+    if (!sc || FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back))) || !back)
+        return;
+    if (SUCCEEDED(b.gameCaptureMutex->AcquireSync(0, 16)))
+    {
+        g_context->CopyResource(b.gameCaptureTex, back);
+        g_context->Flush(); // cross-device visibility for the UI thread's read
+        b.gameCaptureMutex->ReleaseSync(1);
+    }
+    back->Release();
+}
+
+inline void DrawComposite(Bridge &b)
+{
+    if (!b.srv || !b.gameMutex || !b.quadPs || !g_rtv || !g_width || !g_height)
+        return;
+    if (FAILED(b.gameMutex->AcquireSync(1, 32)))
+        return;
+
+    g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
+    D3D11_VIEWPORT vp{0.f, 0.f, static_cast<float>(g_width), static_cast<float>(g_height), 0.f, 1.f};
+    g_context->RSSetViewports(1, &vp);
+    g_context->RSSetState(b.quadRs);
+    g_context->OMSetBlendState(b.quadBlend, nullptr, 0xFFFFFFFF);
+    g_context->IASetInputLayout(nullptr);
+    g_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    g_context->VSSetShader(b.quadVs, nullptr, 0);
+    g_context->PSSetShader(b.quadPs, nullptr, 0);
+    g_context->PSSetShaderResources(0, 1, &b.srv);
+    g_context->PSSetSamplers(0, 1, &b.quadSampler);
+    g_context->Draw(3, 0);
+
+    ID3D11ShaderResourceView *none = nullptr;
+    g_context->PSSetShaderResources(0, 1, &none);
+    b.gameMutex->ReleaseSync(0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1170,11 +1409,19 @@ inline void DrainRequests()
 // Lifecycle.
 // ---------------------------------------------------------------------------
 static bool g_initFailLogged = false;
+// One diagnostic line whenever the client/scale geometry changes.
+static UINT g_diagW = 0, g_diagH = 0;
+static int g_diagScale = 0;
+
+inline void UiDiagLogLine(const char *line) { Log("%s", line); }
 
 inline void EnsureInit()
 {
     if (!g_hwnd || !g_device || !g_context)
         return;
+
+    if (!g_ui)
+        melora::DiagLog = &UiDiagLogLine;
 
     if (g_ui && (g_ui->device != g_device || g_ui->hwnd != g_hwnd))
     {
@@ -1189,13 +1436,13 @@ inline void EnsureInit()
         return;
 
     Bridge *b = new Bridge();
-    if (!b->rnd.initFromDevice(g_device, g_context))
+    if (!b->rnd.initDevice())
     {
         delete b;
         if (!g_initFailLogged)
         {
             g_initFailLogged = true;
-            Log("bsui: D2D device init failed; retrying each frame");
+            Log("bsui: D2D private device init failed; retrying each frame");
         }
         return;
     }
@@ -1310,8 +1557,21 @@ inline void Render(IDXGISwapChain *sc, float dt)
 
     PumpInput(dt);
 
-    if (!PrepareTarget(sc))
+    // Size the shared layer to the client area; the compositor stretches it to
+    // the back buffer, so a resolution change only rebuilds this texture.
+    if (!EnsureSurface(b, std::max(1u, g_client_w), std::max(1u, g_client_h)))
         return;
+
+    if (g_diagW != g_client_w || g_diagH != g_client_h ||
+        g_diagScale != static_cast<int>(st.uiScale * 1000.f))
+    {
+        g_diagW = g_client_w;
+        g_diagH = g_client_h;
+        g_diagScale = static_cast<int>(st.uiScale * 1000.f);
+        Log("bsui geom client=%ux%u bb=%ux%u scale=%.3f win=%.0fx%.0f menu=%.0f,%.0f %.0fx%.0f",
+            g_client_w, g_client_h, g_width, g_height, st.uiScale,
+            st.winW, st.winH, st.menuX, st.menuY, st.menuW, st.menuH);
+    }
 
     if (st.lastCfgSeq != g_cfg.seq)
         UiSyncFromCfg(false);
@@ -1328,50 +1588,35 @@ inline void Render(IDXGISwapChain *sc, float dt)
 
     const float openT = st.menuAnim;
 
-    // The swap chain's back buffer is about to become a D2D target: unbind the
-    // OM render target and flush so no D3D work is still queued against it.
-    // D2D shares this immediate context and overwrites OM/viewport state, so the
-    // host's binding is saved and put back before the game's next frame.
-    ID3D11RenderTargetView *prevRtv = nullptr;
-    ID3D11DepthStencilView *prevDsv = nullptr;
-    g_context->OMGetRenderTargets(1, &prevRtv, &prevDsv);
-    UINT vpCount = 1;
-    D3D11_VIEWPORT prevVp{};
-    g_context->RSGetViewports(&vpCount, &prevVp);
+    // D2D runs on its own device/context; the game context is untouched until
+    // the composite below. A missed sync is a skipped frame, never a stall.
+    if (!b.rnd.acquireShared())
+        return;
 
-    ID3D11RenderTargetView *nullRtv = nullptr;
-    g_context->OMSetRenderTargets(1, &nullRtv, nullptr);
-    g_context->Flush();
-
-    b.rnd.beginBackdrop(st.uiScale);
-    menu::renderBackdrop(b.rnd, st);
-    b.rnd.endBackdrop();
+    // The glass input is this frame's scene: capture before any D2D drawing.
+    b.rnd.blurSourceValid = false;
+    if (EnsureCapture(b, sc))
+    {
+        CaptureBackbuffer(b, sc);
+        b.rnd.blurSourceValid = b.rnd.acquireCapture();
+    }
 
     b.rnd.beginMain(st.uiScale);
     menu::render(b.rnd, st, b.inp, openT);
     ui::renderPopup(b.rnd, st, b.inp);
     const HRESULT hr = b.rnd.endMain();
-
-    g_context->OMSetRenderTargets(1, prevRtv ? &prevRtv : &nullRtv, prevDsv);
-    if (vpCount)
-        g_context->RSSetViewports(1, &prevVp);
-    if (prevRtv)
-        prevRtv->Release();
-    if (prevDsv)
-        prevDsv->Release();
+    b.rnd.releaseCapture();
+    b.rnd.releaseShared();
 
     if (hr == D2DERR_RECREATE_TARGET)
     {
+        b.ReleaseSurface();
         DrainRequests();
-        b.rnd.targetBmp.Reset();
-        b.rnd.bgBmp.Reset();
-        b.rnd.surfaceW = 0;
-        b.rnd.surfaceH = 0;
-        b.scKey = nullptr;
-        b.tf = DXGI_FORMAT_UNKNOWN;
         st.requests.clear();
         return;
     }
+
+    DrawComposite(b);
 
     DrainRequests();
     UiSyncToCfg();

@@ -1,5 +1,5 @@
 ---
-name: CiyE native interface
+name: l7cas native interface
 description: Source-adapted charcoal and lavender Windows menu and loader
 colors:
   accent: "#9B8AF4"
@@ -85,13 +85,13 @@ components:
     padding: "18px 20px"
 ---
 
-# Design System: CiyE native interface
+# Design System: l7cas native interface
 
 ## Overview
 
-**Creative North Star: "The CiyE control surface"**
+**Creative North Star: "The l7cas control surface"**
 
-A compact native Windows control surface adapted from the user-supplied 34Cheat UI source. Charcoal surfaces, a lavender accent, a cube mark and restrained line icons connect the menu and loader while retaining CiyE branding and Blood Strike feature content.
+A compact native Windows control surface adapted from the user-supplied 34Cheat UI source. Charcoal surfaces, a lavender accent, an l7 monogram and restrained line icons connect the menu and loader while carrying l7cas branding and Blood Strike feature content.
 
 This refresh merges the earlier interface constraints with the UI reference implementation in `reference/34Cheat-UI`. The six donor files are retained under `reference/34Cheat-UI`. The donor uses Direct2D and depends on unavailable original project headers; the implemented port uses the existing Win32/DirectX 11 ImGui backend. Shared style, theme application and menu composition live in `src/overlay/overlay.cpp`. The loader is a Rust console front end (`crates/bs-loader`); the D2D loader surface described below is historical.
 
@@ -124,7 +124,7 @@ Navigation and switches interpolate with `1 - exp(-20 * DeltaTime)`. Preserve th
 
 ## Shapes
 
-Shared rounding is defined in frontmatter. Popups use 8 pixels, grabs 5, scrollbars 6 and tabs 4. Scrollbars are 3 pixels wide. Toggle tracks are 32 × 18 within 30-pixel interaction rows, with a 6-pixel-radius thumb. The lavender logo tile has a 0.28 × size corner radius and three dark cube faces, with face opacity inherited from the donor geometry.
+Shared rounding is defined in frontmatter. Popups use 8 pixels, grabs 5, scrollbars 6 and tabs 4. Scrollbars are 3 pixels wide. Toggle tracks are 32 × 18 within 30-pixel interaction rows, with a 6-pixel-radius thumb. The lavender avatar badge carries the l7 monogram in on-accent ink: a chamfered lowercase l beside a parallel-sided 7, drawn from the embedded 32px asset in src/overlay/ui_logo.hpp and tinted by the accent circle behind it.
 
 ## Components
 
@@ -140,7 +140,7 @@ Keyboard navigation is enabled in both ImGui contexts. Tab/Shift+Tab move focus;
 
 ## Do's and Don'ts
 
-- Do retain CiyE naming and the existing feature content.
+- Do retain l7cas naming and the existing feature content.
 - Do use native ImGui interaction for keyboard focus, activation and clamped slider values.
 - Do keep catalog and Inventory errors visible and content reachable through scrolling.
 - Don't add a sidebar footer, attachment dot, attachment text or Insert hint.

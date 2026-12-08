@@ -44,6 +44,40 @@ try:
         print('BOOT RETRY')
     print('RT_STATUS', mod.status())
 
+    # Movement module rides the same interpreter and registers its own StoryTick.
+    # A failure here must not take the runtime down, so it is contained.
+    #
+    # It is loaded by hand, not with `import`: the game installs an MImporter on
+    # sys.meta_path that wraps find_spec and raises TypeError on a relpath built
+    # from the loader's own (None) state, so no file on sys.path is reachable
+    # through the normal import machinery. Compiling into a ModuleType and
+    # caching it in sys.modules gets us both, and later `import bs_movement`
+    # from the Python tab hits the cache without ever touching the finder.
+    try:
+        mv = sys.modules.get('bs_movement')
+        if mv is None:
+            mv_path = os.path.join(BASE, 'bs_movement.py')
+            with open(mv_path, 'r', encoding='utf-8') as f:
+                mv_src = f.read()
+            mv = types.ModuleType('bs_movement')
+            mv.__file__ = mv_path
+            mv.__package__ = ''
+            sys.modules['bs_movement'] = mv
+            try:
+                exec(compile(mv_src, '<gclient.framework.move_pipeline>', 'exec'),
+                     mv.__dict__)
+            except Exception:
+                sys.modules.pop('bs_movement', None)
+                raise
+        mv_ok = mv.start()
+        builtins._m_move_state = mv
+        # Shorthand for the Python tab: `mv("fly on")` without an import.
+        builtins.mv = mv.mv
+        print('MV_STATUS ok=%r %r' % (mv_ok, mv.status()))
+    except Exception:
+        print('MV_ERR')
+        traceback.print_exc()
+
     probe = os.path.join(BASE, 'probe.txt')
     if os.path.exists(probe):
         try:
