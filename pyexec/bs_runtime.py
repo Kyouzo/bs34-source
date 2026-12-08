@@ -1762,6 +1762,13 @@ def _patch_anti_plugin_modules():
                 "CalcDistanceWalk",
                 "CalcDistanceVehicle",
             ):
+                if not hasattr(cls, name):
+                    continue
+                # __on_enter_space_component__ hands TickCalcDistance to
+                # add_repeat_timer as a bound method, so the class swap alone
+                # leaves that timer running the original body, which still ends
+                # in CallServer. Killing the code object reaches it.
+                _kill_function(getattr(cls, name))
                 setattr(cls, name, lambda self, *a, **k: None)
                 patched += 1
     except Exception:
@@ -2030,9 +2037,11 @@ def _install_class_hooks():
             "CalcDistanceWalk",
             "CalcDistanceVehicle",
         ):
-            if hasattr(CombatAntiMember, attr):
-                setattr(CombatAntiMember, attr, lambda self, *a, **k: None)
-                patched += 1
+            if not hasattr(CombatAntiMember, attr):
+                continue
+            _kill_function(getattr(CombatAntiMember, attr))
+            setattr(CombatAntiMember, attr, lambda self, *a, **k: None)
+            patched += 1
     except Exception:
         pass
 

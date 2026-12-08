@@ -15,6 +15,21 @@ class Timer:
         self.fn = fn
 
 
+SENT = []
+
+
+class CombatMember:
+    """Mirror of PlayerCombatAvatarMember's distance lane: no closures."""
+
+    def TickCalcDistance(self):
+        SENT.append('CallServer')
+        return 'uploaded'
+
+    def RecordDistanceDiff(self, combat_state):
+        SENT.append('accounting')
+        return None
+
+
 class RealMember:
     """No closures: _kill_function swaps __code__, so a cell would raise."""
 
@@ -63,6 +78,20 @@ class HardKillTests(unittest.TestCase):
         self.assertTrue(ns['_kill_function'](Member.AddNativeHotfix))
         self.assertIsNone(member.AddNativeHotfix('x', extra=1))
         self.assertIsNone(Member.AddNativeHotfix(member))
+
+    def test_distance_timer_captured_before_kill_stops_upload(self):
+        ns = _sandbox()
+        del SENT[:]
+        timer = Timer()
+        timer.add_timer(10, CombatMember().TickCalcDistance)
+        self.assertEqual(timer.fn(), 'uploaded')
+        self.assertEqual(SENT, ['CallServer'])
+        self.assertTrue(ns['_kill_function'](CombatMember.TickCalcDistance))
+        self.assertIsNone(timer.fn())
+        self.assertEqual(SENT, ['CallServer'])
+        self.assertTrue(ns['_kill_function'](CombatMember.RecordDistanceDiff))
+        self.assertIsNone(CombatMember().RecordDistanceDiff('x'))
+        self.assertEqual(SENT, ['CallServer'])
 
     def test_replacement_returns_consumable_types(self):
         ns = _sandbox()
