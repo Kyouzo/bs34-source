@@ -12,28 +12,32 @@ try:
 except Exception:
     MUI = None
 
+
 def _root_dir():
-    for key in ('BS_ROOT', 'BS_CHEAT_ROOT'):
+    for key in ("BS_ROOT", "BS_CHEAT_ROOT"):
         v = os.environ.get(key)
         if v and os.path.isdir(v):
             return os.path.abspath(v)
-    here = os.path.dirname(os.path.abspath(globals().get('__file__') or '.'))
-    cand = os.path.abspath(os.path.join(here, '..'))
-    if os.path.isdir(os.path.join(cand, 'ipc')) or os.path.basename(here).lower() == 'pyexec':
+    here = os.path.dirname(os.path.abspath(globals().get("__file__") or "."))
+    cand = os.path.abspath(os.path.join(here, ".."))
+    if (
+        os.path.isdir(os.path.join(cand, "ipc"))
+        or os.path.basename(here).lower() == "pyexec"
+    ):
         return cand
     return here
 
 
 BS_ROOT = _root_dir()
-IPC_DIR = os.path.join(BS_ROOT, 'ipc')
+IPC_DIR = os.path.join(BS_ROOT, "ipc")
 try:
     os.makedirs(IPC_DIR, exist_ok=True)
 except Exception:
     pass
-STATE_PATH = os.path.join(IPC_DIR, 'state.bin')
-CFG_PATH = os.path.join(IPC_DIR, 'cfg.bin')
-CATALOG_PATH = os.path.join(IPC_DIR, 'catalog.bin')
-ERR_PATH = os.path.join(IPC_DIR, 'runtime_err.txt')
+STATE_PATH = os.path.join(IPC_DIR, "state.bin")
+CFG_PATH = os.path.join(IPC_DIR, "cfg.bin")
+CATALOG_PATH = os.path.join(IPC_DIR, "catalog.bin")
+ERR_PATH = os.path.join(IPC_DIR, "runtime_err.txt")
 
 CFG_MAGIC = 0x42534346
 STATE_MAGIC = 0x42535331
@@ -41,11 +45,11 @@ CATALOG_MAGIC = 0x42534354
 VERSION = 7
 MAX_ENTITIES = 128
 
-CFG_FMT = '<IIIIIiIiIifffffiiI' + 'I' * 13 + 'f' + 'I' * 8
-STATE_FMT = '<IIIIQ14fBBH'
-ENT_FMT = '<Q40s32s3f3f2f2f5fi4BI32f'
-CAT_HEAD_FMT = '<IIII'
-CAT_ENTRY_FMT = '<IIII48s'
+CFG_FMT = "<IIIIIiIiIifffffiiI" + "I" * 13 + "f" + "I" * 8
+STATE_FMT = "<IIIIQ14fBBH"
+ENT_FMT = "<Q40s32s3f3f2f2f5fi4BI32f"
+CAT_HEAD_FMT = "<IIII"
+CAT_ENTRY_FMT = "<IIII48s"
 
 CFG_SIZE = struct.calcsize(CFG_FMT)
 STATE_HEAD_SIZE = struct.calcsize(STATE_FMT)
@@ -135,23 +139,68 @@ F_DAMP_IMPULSE = 1 << 23
 F_FORCE_KILLFX = 1 << 25
 F_EXIT_CHEAT = 1 << 26
 
-DEFAULT_FLAGS = (F_MENU_OPEN | F_RENDER_ENTITIES | F_RENDER_BOUNDS | F_RENDER_LABEL | F_RENDER_RANGE |
-                 F_RENDER_VITALITY | F_RENDER_SHIELD | F_RENDER_HEAD_MARKER | F_TRACK_FOV_INDICATOR |
-                 F_UNLOCK_EFFECTS | F_BLOCK_REPORT | F_THEME_PRESERVE |
-                 F_DAMP_IMPULSE | F_RENDER_SUMMARY | (1 << 27) | (1 << 28) | (1 << 29) | (1 << 30))
+DEFAULT_FLAGS = (
+    F_MENU_OPEN
+    | F_RENDER_ENTITIES
+    | F_RENDER_BOUNDS
+    | F_RENDER_LABEL
+    | F_RENDER_RANGE
+    | F_RENDER_VITALITY
+    | F_RENDER_SHIELD
+    | F_RENDER_HEAD_MARKER
+    | F_TRACK_FOV_INDICATOR
+    | F_UNLOCK_EFFECTS
+    | F_BLOCK_REPORT
+    | F_THEME_PRESERVE
+    | F_DAMP_IMPULSE
+    | F_RENDER_SUMMARY
+    | (1 << 27)
+    | (1 << 28)
+    | (1 << 29)
+    | (1 << 30)
+)
 
 DEFAULT_CFG = (
-    CFG_MAGIC, VERSION, 0, DEFAULT_FLAGS,
-    0, 0, 0,
-    0x02, 0xB4FFA259, 0x2D,
-    8.0, 0.35, 400.0, 0.5, 0.90,
-    0, 400, OPT_TRACK_JOINTS_SET | OPT_TRACK_HEAD | (1 << 4),
-    4036750176, 3948567280, 3707742810, 3947940095,
-    3952864096, 3198316889, 4294045164, 3957250262,
-    4040674760, 4036750176, 3959422975, 4288408416,
-    0, 1.5,
-    0, 0, 0, 1,
-    4043289680, 0, 0, 0,
+    CFG_MAGIC,
+    VERSION,
+    0,
+    DEFAULT_FLAGS,
+    0,
+    0,
+    0,
+    0x02,
+    0xB4FFA259,
+    0x2D,
+    8.0,
+    0.35,
+    400.0,
+    0.5,
+    0.90,
+    0,
+    400,
+    OPT_TRACK_JOINTS_SET | OPT_TRACK_HEAD | (1 << 4),
+    4036750176,
+    3948567280,
+    3707742810,
+    3947940095,
+    3952864096,
+    3198316889,
+    4294045164,
+    3957250262,
+    4040674760,
+    4036750176,
+    3959422975,
+    4288408416,
+    0,
+    1.5,
+    0,
+    0,
+    0,
+    1,
+    4043289680,
+    0,
+    0,
+    0,
 )
 
 _runtime = None
@@ -231,10 +280,26 @@ _log_last_t = 0.0
 _path = None
 
 HERO_NAMES = {
-    101: 'Ethan', 102: 'Jet', 103: 'Nova', 104: 'Val', 105: 'Hank',
-    106: 'Spike', 107: 'E.M.', 108: 'Krak', 110: 'Ran', 111: 'Nach',
-    112: 'Blas', 113: 'Zero', 114: 'Volt', 115: 'Emma', 116: 'Kain',
-    117: 'Katy', 119: 'Jack', 122: 'Luci', 124: 'Alon', 125: 'Vox',
+    101: "Ethan",
+    102: "Jet",
+    103: "Nova",
+    104: "Val",
+    105: "Hank",
+    106: "Spike",
+    107: "E.M.",
+    108: "Krak",
+    110: "Ran",
+    111: "Nach",
+    112: "Blas",
+    113: "Zero",
+    114: "Volt",
+    115: "Emma",
+    116: "Kain",
+    117: "Katy",
+    119: "Jack",
+    122: "Luci",
+    124: "Alon",
+    125: "Vox",
 }
 
 
@@ -255,30 +320,41 @@ def _sys_log(msg):
                 os.remove(ERR_PATH)
         except Exception:
             pass
-        with open(ERR_PATH, 'a', encoding='utf-8', errors='replace') as f:
-            f.write(time.strftime('%H:%M:%S ') + text + '\n')
+        with open(ERR_PATH, "a", encoding="utf-8", errors="replace") as f:
+            f.write(time.strftime("%H:%M:%S ") + text + "\n")
     except Exception:
         pass
 
 
 BONE_NAMES = [
-    ('biped Head', 'Bip001 Head', 'Head'),                                    # 0: Head
-    ('biped Neck', 'Bip001 Neck', 'Neck'),                                    # 1: Neck
-    ('biped Spine1', 'biped Spine', 'Bip001 Spine2', 'Spine'),                # 2: Spine
-    ('biped Pelvis', 'Bip001 Pelvis', 'biped Hip', 'Bip001 Hip', 'Pelvis'),   # 3: Pelvis
-    ('biped L UpperArm', 'Bip001 L UpperArm', 'L UpperArm', 'LUpperArm'),    # 4: L Shoulder
-    ('biped L Forearm', 'Bip001 L Forearm', 'L Forearm', 'LForeArm'),         # 5: L Elbow
-    ('biped L Hand', 'Bip001 L Hand', 'L Hand', 'LHand'),                     # 6: L Hand
-    ('biped R UpperArm', 'Bip001 R UpperArm', 'R UpperArm', 'RUpperArm'),    # 7: R Shoulder
-    ('biped R Forearm', 'Bip001 R Forearm', 'R Forearm', 'RForeArm'),         # 8: R Elbow
-    ('biped R Hand', 'Bip001 R Hand', 'R Hand', 'RHand'),                     # 9: R Hand
-    ('biped L Thigh', 'Bip001 L Thigh', 'L Thigh', 'LThigh'),                 # 10: L Hip
-    ('biped L Calf', 'Bip001 L Calf', 'L Calf', 'LCalf'),                     # 11: L Knee
-    ('biped L Foot', 'Bip001 L Foot', 'L Foot', 'LFoot'),                     # 12: L Foot
-    ('biped R Thigh', 'Bip001 R Thigh', 'R Thigh', 'RThigh'),                 # 13: R Hip
-    ('biped R Calf', 'Bip001 R Calf', 'R Calf', 'RCalf'),                     # 14: R Knee
-    ('biped R Foot', 'Bip001 R Foot', 'R Foot', 'RFoot')                      # 15: R Foot
+    ("biped Head", "Bip001 Head", "Head"),  # 0: Head
+    ("biped Neck", "Bip001 Neck", "Neck"),  # 1: Neck
+    ("biped Spine1", "biped Spine", "Bip001 Spine2", "Spine"),  # 2: Spine
+    ("biped Pelvis", "Bip001 Pelvis", "biped Hip", "Bip001 Hip", "Pelvis"),  # 3: Pelvis
+    (
+        "biped L UpperArm",
+        "Bip001 L UpperArm",
+        "L UpperArm",
+        "LUpperArm",
+    ),  # 4: L Shoulder
+    ("biped L Forearm", "Bip001 L Forearm", "L Forearm", "LForeArm"),  # 5: L Elbow
+    ("biped L Hand", "Bip001 L Hand", "L Hand", "LHand"),  # 6: L Hand
+    (
+        "biped R UpperArm",
+        "Bip001 R UpperArm",
+        "R UpperArm",
+        "RUpperArm",
+    ),  # 7: R Shoulder
+    ("biped R Forearm", "Bip001 R Forearm", "R Forearm", "RForeArm"),  # 8: R Elbow
+    ("biped R Hand", "Bip001 R Hand", "R Hand", "RHand"),  # 9: R Hand
+    ("biped L Thigh", "Bip001 L Thigh", "L Thigh", "LThigh"),  # 10: L Hip
+    ("biped L Calf", "Bip001 L Calf", "L Calf", "LCalf"),  # 11: L Knee
+    ("biped L Foot", "Bip001 L Foot", "L Foot", "LFoot"),  # 12: L Foot
+    ("biped R Thigh", "Bip001 R Thigh", "R Thigh", "RThigh"),  # 13: R Hip
+    ("biped R Calf", "Bip001 R Calf", "R Calf", "RCalf"),  # 14: R Knee
+    ("biped R Foot", "Bip001 R Foot", "R Foot", "RFoot"),  # 15: R Foot
 ]
+
 
 def _close(a, b, tol=1e-9):
     return a is not None and b is not None and abs(a - b) < tol
@@ -338,6 +414,7 @@ def _v3(v):
     try:
         if _V3_CLASS is None:
             from MType import Vector3 as _V
+
             _V3_CLASS = _V
         return _V3_CLASS(t[0], t[1], t[2])
     except Exception:
@@ -364,9 +441,11 @@ def _norm(a):
 
 
 def _cross(a, b):
-    return (a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0])
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
 
 
 def _id_u64(v):
@@ -376,9 +455,9 @@ def _id_u64(v):
         pass
     h = 1469598103934665603
     try:
-        data = str(v).encode('utf-8', 'replace')
+        data = str(v).encode("utf-8", "replace")
     except Exception:
-        data = b''
+        data = b""
     for b in data:
         h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
     return h
@@ -395,27 +474,44 @@ def _finite(*xs):
 
 
 _udp_sock = None
-_UDP_ADDR = ('127.0.0.1', 47200)
+_UDP_ADDR = ("127.0.0.1", 47200)
 _shm_cfg_p = None
+
 
 def _init_udp():
     global _udp_sock
     if _udp_sock is not None:
         return
     import socket as _socket
+
     _udp_sock = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+
 
 def _init_ctypes_shm():
     global _shm_cfg_p
     try:
         import ctypes
         from ctypes import wintypes
+
         k32 = ctypes.windll.kernel32
         k32.OpenFileMappingA.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCSTR]
         k32.OpenFileMappingA.restype = wintypes.HANDLE
-        k32.CreateFileMappingA.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.LPCSTR]
+        k32.CreateFileMappingA.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPCSTR,
+        ]
         k32.CreateFileMappingA.restype = wintypes.HANDLE
-        k32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+        k32.MapViewOfFile.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_size_t,
+        ]
         k32.MapViewOfFile.restype = ctypes.c_void_p
 
         PAGE_READWRITE = 0x04
@@ -424,11 +520,19 @@ def _init_ctypes_shm():
         if _shm_cfg_p is None:
             h = k32.OpenFileMappingA(FILE_MAP_ALL_ACCESS, False, b"Local\\BS_IPC_CFG")
             if not h:
-                h = k32.CreateFileMappingA(wintypes.HANDLE(-1), None, PAGE_READWRITE, 0, CFG_SIZE, b"Local\\BS_IPC_CFG")
+                h = k32.CreateFileMappingA(
+                    wintypes.HANDLE(-1),
+                    None,
+                    PAGE_READWRITE,
+                    0,
+                    CFG_SIZE,
+                    b"Local\\BS_IPC_CFG",
+                )
             if h:
                 _shm_cfg_p = k32.MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, CFG_SIZE)
     except Exception:
         pass
+
 
 def _write(path, data):
     if path == STATE_PATH:
@@ -439,9 +543,9 @@ def _write(path, data):
             except Exception:
                 pass
         return True
-    tmp = path + '.tmp'
+    tmp = path + ".tmp"
     try:
-        with open(tmp, 'wb') as f:
+        with open(tmp, "wb") as f:
             f.write(data)
         try:
             os.replace(tmp, path)
@@ -451,7 +555,7 @@ def _write(path, data):
     except Exception:
         pass
     try:
-        with open(path, 'wb') as f:
+        with open(path, "wb") as f:
             f.write(data)
         return True
     except Exception:
@@ -460,7 +564,7 @@ def _write(path, data):
 
 def _read(path, size):
     try:
-        with open(path, 'rb') as f:
+        with open(path, "rb") as f:
             return f.read(size)
     except Exception:
         return None
@@ -468,18 +572,18 @@ def _read(path, size):
 
 def _bytes(x, n):
     if x is None:
-        return b''.ljust(n, b'\x00')
+        return b"".ljust(n, b"\x00")
     try:
-        b = str(x).encode('utf-8', 'replace')[:max(0, n - 1)]
+        b = str(x).encode("utf-8", "replace")[: max(0, n - 1)]
     except Exception:
-        b = b''
+        b = b""
     while b:
         try:
-            b.decode('utf-8')
+            b.decode("utf-8")
             break
         except UnicodeDecodeError:
             b = b[:-1]
-    return b.ljust(n, b'\x00')
+    return b.ljust(n, b"\x00")
 
 
 def _read_cfg():
@@ -494,6 +598,7 @@ def _read_cfg():
     if _shm_cfg_p:
         try:
             import ctypes
+
             candidate = ctypes.string_at(_shm_cfg_p, CFG_SIZE)
             if len(candidate) == CFG_SIZE:
                 v = struct.unpack(CFG_FMT, candidate)
@@ -541,6 +646,7 @@ def _make_cfg_default():
 def _weapon_util():
     try:
         from gshare import weapon_util
+
         return weapon_util
     except Exception:
         return None
@@ -559,7 +665,7 @@ def _melee_value(value, space):
     res = False
     wu = _weapon_util()
     if wu is not None:
-        for fn_name in ('IsWeaponMelee', 'IsWeaponMeleeSharp'):
+        for fn_name in ("IsWeaponMelee", "IsWeaponMeleeSharp"):
             fn = getattr(wu, fn_name, None)
             if callable(fn):
                 try:
@@ -571,19 +677,30 @@ def _melee_value(value, space):
         if not res:
             try:
                 from gshare import consts
+
                 gt = None
-                gfn = getattr(wu, 'GetWeaponGunType', None)
+                gfn = getattr(wu, "GetWeaponGunType", None)
                 if callable(gfn):
                     gt = gfn(value)
                 keys = set()
-                for base_name in ('GunType', 'EquipmentType', 'WeaponType'):
+                for base_name in ("GunType", "EquipmentType", "WeaponType"):
                     base = getattr(consts, base_name, None)
                     if base is None:
                         continue
                     for k, v in vars(base).items():
                         if not k.isupper():
                             continue
-                        if any(x in k for x in ('KNIFE', 'MELEE', 'BLADE', 'SWORD', 'HAMMER', 'AXE')):
+                        if any(
+                            x in k
+                            for x in (
+                                "KNIFE",
+                                "MELEE",
+                                "BLADE",
+                                "SWORD",
+                                "HAMMER",
+                                "AXE",
+                            )
+                        ):
                             keys.add(v)
                 if gt is not None and keys and gt in keys:
                     res = True
@@ -595,8 +712,8 @@ def _melee_value(value, space):
 
 def _melee_gid(gid, wid=None):
     if wid:
-        return _melee_value(wid, 'w')
-    return _melee_value(gid, 'g')
+        return _melee_value(wid, "w")
+    return _melee_value(gid, "g")
 
 
 def _melee_name(name):
@@ -604,60 +721,168 @@ def _melee_name(name):
         s = str(name).lower()
     except Exception:
         return False
-    for w in ('knife', 'karambit', 'dagger', 'machete', 'bayonet', 'blade', 'sword', 'axe', 'hammer',
-              'kunai', 'tanto', 'cleaver', 'sickle', 'scythe', 'pickaxe', 'shovel', 'crowbar', 'wrench',
-              'katana', 'rapier', 'spear', 'halberd', 'trident', 'nunchaku', 'tonfa', 'mace', 'flail',
-              'chainsaw', 'bowie', 'stiletto', 'kukri', 'gauntlet', 'claw', 'baseball',
-              '\u5200', '\u5251', '\u65a7', '\u9524', '\u5315', '\u68cd', '\u9570',
-              '\u77db', '\u621f', '\u722a', '\u9576'):
+    for w in (
+        "knife",
+        "karambit",
+        "dagger",
+        "machete",
+        "bayonet",
+        "blade",
+        "sword",
+        "axe",
+        "hammer",
+        "kunai",
+        "tanto",
+        "cleaver",
+        "sickle",
+        "scythe",
+        "pickaxe",
+        "shovel",
+        "crowbar",
+        "wrench",
+        "katana",
+        "rapier",
+        "spear",
+        "halberd",
+        "trident",
+        "nunchaku",
+        "tonfa",
+        "mace",
+        "flail",
+        "chainsaw",
+        "bowie",
+        "stiletto",
+        "kukri",
+        "gauntlet",
+        "claw",
+        "baseball",
+        "\u5200",
+        "\u5251",
+        "\u65a7",
+        "\u9524",
+        "\u5315",
+        "\u68cd",
+        "\u9570",
+        "\u77db",
+        "\u621f",
+        "\u722a",
+        "\u9576",
+    ):
         if w in s:
             return True
     return False
 
 
 _CN_WORDS = (
-    ('\u8774\u8776\u5200', 'Butterfly Knife'), ('\u519b\u5200', 'Combat Knife'),
-    ('\u722a\u5200', 'Karambit'), ('\u6b66\u58eb\u5200', 'Katana'), ('\u592a\u5200', 'Katana'),
-    ('\u9570\u5200', 'Scythe'), ('\u780d\u5200', 'Machete'), ('\u5f2f\u5200', 'Kukri'),
-    ('\u523a\u5200', 'Bayonet'), ('\u957f\u77db', 'Spear'), ('\u957f\u67aa', 'Spear'),
-    ('\u6218\u65a7', 'Tactical Axe'), ('\u5927\u5251', 'Greatsword'),
-    ('\u62f3\u5957', 'Boxing Gloves'), ('\u624b\u5957', 'Gloves'),
-    ('\u68d2\u7403\u68cd', 'Baseball Bat'), ('\u4e09\u53c9\u621f', 'Trident'),
-    ('\u82e6\u65e0', 'Kunai'), ('\u624b\u91cc\u5251', 'Shuriken'), ('\u7535\u952f', 'Chainsaw'),
-    ('\u72fc\u7259\u68cd', 'Mace'), ('\u5315\u9996', 'Knife'), ('\u9ed8\u8ba4', 'Default'),
-    ('\u9650\u5b9a', 'Limited'), ('\u4f20\u8bf4', 'Legend'), ('\u673a\u68b0', 'Mech'),
-    ('\u8d5b\u535a', 'Cyber'), ('\u84b8\u6c7d', 'Steam'), ('\u5723\u8bde', 'Christmas'),
-    ('\u4e07\u5723', 'Halloween'), ('\u65b0\u5e74', 'New Year'), ('\u51a0\u519b', 'Champion'),
-    ('\u7cbe\u82f1', 'Elite'), ('\u5929\u4f7f', 'Angel'), ('\u6076\u9b54', 'Devil'),
-    ('\u9ab7\u9ac5', 'Skull'), ('\u8d64', 'Red'), ('\u7ea2', 'Red'), ('\u84dd', 'Blue'),
-    ('\u7eff', 'Green'), ('\u91d1', 'Gold'), ('\u94f6', 'Silver'), ('\u9ed1', 'Black'),
-    ('\u767d', 'White'), ('\u7d2b', 'Purple'), ('\u9ec4', 'Yellow'), ('\u6a59', 'Orange'),
-    ('\u7c89', 'Pink'), ('\u9752', 'Cyan'), ('\u7070', 'Gray'), ('\u6697', 'Dark'),
-    ('\u706b', 'Fire'), ('\u51b0', 'Ice'), ('\u96f7', 'Thunder'), ('\u6bd2', 'Poison'),
-    ('\u8840', 'Blood'), ('\u9f99', 'Dragon'), ('\u864e', 'Tiger'), ('\u72fc', 'Wolf'),
-    ('\u51e4', 'Phoenix'), ('\u795e', 'Divine'), ('\u9b54', 'Demon'), ('\u5929', 'Sky'),
-    ('\u6d77', 'Sea'), ('\u661f', 'Star'), ('\u6708', 'Moon'), ('\u65e5', 'Sun'),
-    ('\u591c', 'Night'), ('\u5f71', 'Shadow'), ('\u77db', 'Spear'), ('\u621f', 'Halberd'),
-    ('\u9570', 'Sickle'), ('\u65a7', 'Axe'), ('\u9524', 'Hammer'), ('\u5251', 'Sword'),
-    ('\u5200', 'Knife'), ('\u68cd', 'Staff'), ('\u67aa', 'Gun'), ('\u722a', 'Claw'),
+    ("\u8774\u8776\u5200", "Butterfly Knife"),
+    ("\u519b\u5200", "Combat Knife"),
+    ("\u722a\u5200", "Karambit"),
+    ("\u6b66\u58eb\u5200", "Katana"),
+    ("\u592a\u5200", "Katana"),
+    ("\u9570\u5200", "Scythe"),
+    ("\u780d\u5200", "Machete"),
+    ("\u5f2f\u5200", "Kukri"),
+    ("\u523a\u5200", "Bayonet"),
+    ("\u957f\u77db", "Spear"),
+    ("\u957f\u67aa", "Spear"),
+    ("\u6218\u65a7", "Tactical Axe"),
+    ("\u5927\u5251", "Greatsword"),
+    ("\u62f3\u5957", "Boxing Gloves"),
+    ("\u624b\u5957", "Gloves"),
+    ("\u68d2\u7403\u68cd", "Baseball Bat"),
+    ("\u4e09\u53c9\u621f", "Trident"),
+    ("\u82e6\u65e0", "Kunai"),
+    ("\u624b\u91cc\u5251", "Shuriken"),
+    ("\u7535\u952f", "Chainsaw"),
+    ("\u72fc\u7259\u68cd", "Mace"),
+    ("\u5315\u9996", "Knife"),
+    ("\u9ed8\u8ba4", "Default"),
+    ("\u9650\u5b9a", "Limited"),
+    ("\u4f20\u8bf4", "Legend"),
+    ("\u673a\u68b0", "Mech"),
+    ("\u8d5b\u535a", "Cyber"),
+    ("\u84b8\u6c7d", "Steam"),
+    ("\u5723\u8bde", "Christmas"),
+    ("\u4e07\u5723", "Halloween"),
+    ("\u65b0\u5e74", "New Year"),
+    ("\u51a0\u519b", "Champion"),
+    ("\u7cbe\u82f1", "Elite"),
+    ("\u5929\u4f7f", "Angel"),
+    ("\u6076\u9b54", "Devil"),
+    ("\u9ab7\u9ac5", "Skull"),
+    ("\u8d64", "Red"),
+    ("\u7ea2", "Red"),
+    ("\u84dd", "Blue"),
+    ("\u7eff", "Green"),
+    ("\u91d1", "Gold"),
+    ("\u94f6", "Silver"),
+    ("\u9ed1", "Black"),
+    ("\u767d", "White"),
+    ("\u7d2b", "Purple"),
+    ("\u9ec4", "Yellow"),
+    ("\u6a59", "Orange"),
+    ("\u7c89", "Pink"),
+    ("\u9752", "Cyan"),
+    ("\u7070", "Gray"),
+    ("\u6697", "Dark"),
+    ("\u706b", "Fire"),
+    ("\u51b0", "Ice"),
+    ("\u96f7", "Thunder"),
+    ("\u6bd2", "Poison"),
+    ("\u8840", "Blood"),
+    ("\u9f99", "Dragon"),
+    ("\u864e", "Tiger"),
+    ("\u72fc", "Wolf"),
+    ("\u51e4", "Phoenix"),
+    ("\u795e", "Divine"),
+    ("\u9b54", "Demon"),
+    ("\u5929", "Sky"),
+    ("\u6d77", "Sea"),
+    ("\u661f", "Star"),
+    ("\u6708", "Moon"),
+    ("\u65e5", "Sun"),
+    ("\u591c", "Night"),
+    ("\u5f71", "Shadow"),
+    ("\u77db", "Spear"),
+    ("\u621f", "Halberd"),
+    ("\u9570", "Sickle"),
+    ("\u65a7", "Axe"),
+    ("\u9524", "Hammer"),
+    ("\u5251", "Sword"),
+    ("\u5200", "Knife"),
+    ("\u68cd", "Staff"),
+    ("\u67aa", "Gun"),
+    ("\u722a", "Claw"),
 )
 
-_MELEE_LABEL = {2: 'Knife', 3: 'Karambit', 4: 'Scythe', 5: 'Spear',
-                6: 'Axe', 7: 'Sword', 8: 'Kunai'}
+_MELEE_LABEL = {
+    2: "Knife",
+    3: "Karambit",
+    4: "Scythe",
+    5: "Spear",
+    6: "Axe",
+    7: "Sword",
+    8: "Kunai",
+}
 
-_NAME_MODULES = ('gclient.data.lobby_item_data', 'gclient.data.equip_data',
-                 'gclient.data.gun_data', 'gclient.data.weapon_data',
-                 'gclient.data.item_data', 'gclient.data.gun_skin_template_data')
+_NAME_MODULES = (
+    "gclient.data.lobby_item_data",
+    "gclient.data.equip_data",
+    "gclient.data.gun_data",
+    "gclient.data.weapon_data",
+    "gclient.data.item_data",
+    "gclient.data.gun_skin_template_data",
+)
 
 
 def _cn_swap(text):
     try:
         s = str(text)
     except Exception:
-        return ''
+        return ""
     for cn, en in _CN_WORDS:
         if cn in s:
-            s = s.replace(cn, ' %s ' % en)
+            s = s.replace(cn, " %s " % en)
     return s
 
 
@@ -666,12 +891,14 @@ def _melee_kind(name):
         s = str(name).lower()
     except Exception:
         return 2
-    groups = ((3, ('karambit', 'claw', '\u722a')),
-              (4, ('scythe', 'sickle', '\u9570')),
-              (5, ('spear', 'halberd', 'trident', '\u77db', '\u621f')),
-              (6, ('axe', 'hammer', 'mace', '\u65a7', '\u9524')),
-              (7, ('katana', 'sword', 'blade', '\u5251')),
-              (8, ('kunai', 'shuriken', 'dart')))
+    groups = (
+        (3, ("karambit", "claw", "\u722a")),
+        (4, ("scythe", "sickle", "\u9570")),
+        (5, ("spear", "halberd", "trident", "\u77db", "\u621f")),
+        (6, ("axe", "hammer", "mace", "\u65a7", "\u9524")),
+        (7, ("katana", "sword", "blade", "\u5251")),
+        (8, ("kunai", "shuriken", "dart")),
+    )
     for kind, words in groups:
         if any(w in s for w in words):
             return kind
@@ -683,10 +910,10 @@ def _name_tables():
     seen = set()
     for n in _NAME_MODULES:
         try:
-            m = __import__(n, fromlist=['data'])
+            m = __import__(n, fromlist=["data"])
         except Exception:
             continue
-        d = getattr(m, 'data', None)
+        d = getattr(m, "data", None)
         if isinstance(d, dict) and id(d) not in seen:
             seen.add(id(d))
             out.append(d)
@@ -707,22 +934,33 @@ def _ascii_clean(text):
         for c in _cn_swap(text):
             if 32 <= ord(c) < 127:
                 out.append(c)
-                last_space = c == ' '
+                last_space = c == " "
             elif not last_space:
-                out.append(' ')
+                out.append(" ")
                 last_space = True
-        s = ''.join(out).strip(' -_|:')
-        s = ' '.join(s.split())
-        s = s.replace('- ', ' ').replace(' -', ' ')
-        s = ' '.join(s.split())
-        return s if any(ch.isalnum() for ch in s) else ''
+        s = "".join(out).strip(" -_|:")
+        s = " ".join(s.split())
+        s = s.replace("- ", " ").replace(" -", " ")
+        s = " ".join(s.split())
+        return s if any(ch.isalnum() for ch in s) else ""
     except Exception:
-        return ''
+        return ""
 
 
-def _pick_name(v, fallback=''):
-    keys = ('name_en', 'skin_name_en', 'en_name', 'english_name', 'display_name_en',
-            'name', 'skin_name', 'gun_name', 'weapon_name', 'short_desc', 'item_description')
+def _pick_name(v, fallback=""):
+    keys = (
+        "name_en",
+        "skin_name_en",
+        "en_name",
+        "english_name",
+        "display_name_en",
+        "name",
+        "skin_name",
+        "gun_name",
+        "weapon_name",
+        "short_desc",
+        "item_description",
+    )
     for k in keys:
         try:
             s = v.get(k)
@@ -760,19 +998,20 @@ def _melee_gid_set():
     out = {}
     try:
         import gclient.data.equip_data as eq
-        data = getattr(eq, 'data', {})
+
+        data = getattr(eq, "data", {})
         for k, v in data.items():
-            if not hasattr(v, 'get'):
+            if not hasattr(v, "get"):
                 continue
-            case = str(v.get('equip_case') or '').lower()
+            case = str(v.get("equip_case") or "").lower()
             try:
-                etype = int(v.get('equip_type') or 0)
+                etype = int(v.get("equip_type") or 0)
             except Exception:
                 etype = 0
-            if 'melee' not in case and etype not in (2, 3):
+            if "melee" not in case and etype not in (2, 3):
                 continue
-            label = str(v.get('name') or v.get('equip_name') or '')
-            for idk in ('mod_id', 'id', 'gun_id'):
+            label = str(v.get("name") or v.get("equip_name") or "")
+            for idk in ("mod_id", "id", "gun_id"):
                 try:
                     iv = int(v.get(idk) or 0)
                 except Exception:
@@ -786,7 +1025,7 @@ def _melee_gid_set():
     except Exception:
         pass
     if not out:
-        out = {22: 'Knife', 44: 'Spear'}
+        out = {22: "Knife", 44: "Spear"}
     _melee_set_cache = out
     return out
 
@@ -794,15 +1033,17 @@ def _melee_gid_set():
 def _index_item_templates():
     import gclient.data.lobby_item_data as lobby
     import gclient.data.gun_skin_template_data as gun
+
     heroes, guns = {}, {}
     template_items = {}
     levels, roots, catalog_items = {}, {}, {}
     try:
         import gclient.data.lobby_item_upgrade_data as upgrades
+
         for root, group in upgrades.data.items():
             for level, entry in group.items():
-                if entry.get('item_id'):
-                    iid = int(entry['item_id'])
+                if entry.get("item_id"):
+                    iid = int(entry["item_id"])
                     levels[iid] = int(level)
                     roots[iid] = int(root)
     except ImportError:
@@ -812,67 +1053,103 @@ def _index_item_templates():
         try:
             if _item_transient_check(proto):
                 continue
-            iid = int(proto['id'])
-            subtype = int(proto.get('sub_type') or 0)
-            name = str(proto.get('name') or '')
-            if not name or any(word in name.lower() for word in ('placeholder', '\u5360\u4f4d', '\u5360\u5751')):
+            iid = int(proto["id"])
+            subtype = int(proto.get("sub_type") or 0)
+            name = str(proto.get("name") or "")
+            if not name or any(
+                word in name.lower()
+                for word in ("placeholder", "\u5360\u4f4d", "\u5360\u5751")
+            ):
                 continue
-            if subtype == 300 and 'hero_skin_id' in proto:
-                hid, sid = int(proto['hero_id']), int(proto['hero_skin_id'])
-                if not (0 < hid <= 0xFFFFFFFF and 0 <= sid <= 0xFFFFFFFF and 0 < iid <= 0xFFFFFFFF):
+            if subtype == 300 and "hero_skin_id" in proto:
+                hid, sid = int(proto["hero_id"]), int(proto["hero_skin_id"])
+                if not (
+                    0 < hid <= 0xFFFFFFFF
+                    and 0 <= sid <= 0xFFFFFFFF
+                    and 0 < iid <= 0xFFFFFFFF
+                ):
                     continue
-                _model_to_hero[int(proto['model_id'])] = hid
+                _model_to_hero[int(proto["model_id"])] = hid
                 key = (hid, sid)
                 if key not in heroes or iid < heroes[key][2]:
-                    heroes[key] = (hid, sid, iid, _pack_tag(HERO_NAMES.get(hid, name)), _bytes(name, 48))
+                    heroes[key] = (
+                        hid,
+                        sid,
+                        iid,
+                        _pack_tag(HERO_NAMES.get(hid, name)),
+                        _bytes(name, 48),
+                    )
                 continue
-            if int(proto.get('quality') or 0) < 4:
+            if int(proto.get("quality") or 0) < 4:
                 continue
-            typ = 2 if subtype in (510, 520, 530, 540, 550, 560) else 3 if subtype in (201, 202, 203, 206, 207, 210) else 0
+            typ = (
+                2
+                if subtype in (510, 520, 530, 540, 550, 560)
+                else 3
+                if subtype in (201, 202, 203, 206, 207, 210)
+                else 0
+            )
             if not typ:
                 continue
-            tid = int((proto.get('guise') or {}).get('template_id') or 0)
+            tid = int((proto.get("guise") or {}).get("template_id") or 0)
             template = gun.data.get(tid)
             if template is None and subtype != 210:
                 continue
-            gid = int(template.get('gun_id') or 0) if typ == 2 else subtype * 100 + 2
+            gid = int(template.get("gun_id") or 0) if typ == 2 else subtype * 100 + 2
             if not (0 < gid <= 0xFFFFFFFF and 0 < tid <= 0xFFFFFFFF):
                 continue
             key = (typ, tid)
             rank = (levels.get(iid, 0) if typ == 2 else 0, -iid)
             previous = template_items.get(key)
-            if previous is None or rank > (levels.get(int(previous['id']), 0) if typ == 2 else 0, -int(previous['id'])):
+            if previous is None or rank > (
+                levels.get(int(previous["id"]), 0) if typ == 2 else 0,
+                -int(previous["id"]),
+            ):
                 template_items[key] = proto
             # Retain every template mapping for previously saved selections.
-            catalog_key = (typ, roots.get(iid, 0), 0 if iid in roots else tid) if typ == 2 else key
+            catalog_key = (
+                (typ, roots.get(iid, 0), 0 if iid in roots else tid)
+                if typ == 2
+                else key
+            )
             if catalog_key not in catalog_items or rank > catalog_items[catalog_key]:
                 catalog_items[catalog_key] = rank
-                label = name + (' [Lv %d]' % levels[iid] if iid in levels else '')
-                guns[catalog_key] = (tid, gid, int(proto['quality']), 1 if typ == 2 else 2, _bytes(label, 48))
+                label = name + (" [Lv %d]" % levels[iid] if iid in levels else "")
+                guns[catalog_key] = (
+                    tid,
+                    gid,
+                    int(proto["quality"]),
+                    1 if typ == 2 else 2,
+                    _bytes(label, 48),
+                )
         except (KeyError, TypeError, ValueError):
             continue
     _resolve_asset_variant.template_items = template_items
     _resolve_asset_variant.template_revision = (id(lobby.data), len(lobby.data))
     hero_rows = sorted(heroes.values())[:MAX_HERO]
-    gun_rows = sorted(guns.values(), key=lambda row: (row[1], -row[2], row[0]))[:MAX_GUN]
+    gun_rows = sorted(guns.values(), key=lambda row: (row[1], -row[2], row[0]))[
+        :MAX_GUN
+    ]
     buf = bytearray(CAT_HEAD_SIZE + (len(hero_rows) + len(gun_rows)) * CAT_ENTRY_SIZE)
-    struct.pack_into(CAT_HEAD_FMT, buf, 0, CATALOG_MAGIC, VERSION, len(hero_rows), len(gun_rows))
+    struct.pack_into(
+        CAT_HEAD_FMT, buf, 0, CATALOG_MAGIC, VERSION, len(hero_rows), len(gun_rows)
+    )
     for index, row in enumerate(hero_rows + gun_rows):
-        struct.pack_into(CAT_ENTRY_FMT, buf, CAT_HEAD_SIZE + index * CAT_ENTRY_SIZE, *row)
+        struct.pack_into(
+            CAT_ENTRY_FMT, buf, CAT_HEAD_SIZE + index * CAT_ENTRY_SIZE, *row
+        )
     return bytes(buf)
-
 
 
 def _save_template_cache(force=False):
     # Rebuild once per runtime import: the prior catalog could classify gun 44 as a knife.
-    if not force and getattr(_save_template_cache, 'rebuilt', False):
+    if not force and getattr(_save_template_cache, "rebuilt", False):
         return
     try:
         _write(CATALOG_PATH, _index_item_templates())
         _save_template_cache.rebuilt = True
     except Exception:
         _sys_log(traceback.format_exc())
-
 
 
 def _call_attr(obj, names):
@@ -895,24 +1172,24 @@ def _call_attr(obj, names):
 
 def _pack_tag(text):
     try:
-        b = str(text).encode('ascii', 'ignore')[:4]
+        b = str(text).encode("ascii", "ignore")[:4]
     except Exception:
-        b = b''
-    return struct.unpack('<I', b.ljust(4, b'\x00'))[0]
+        b = b""
+    return struct.unpack("<I", b.ljust(4, b"\x00"))[0]
 
 
 def _hero_of(obj):
     if obj is None:
         return 0
-    if isinstance(obj, dict) or hasattr(obj, 'get'):
-        for k in ('hero_id', 'hero', 'heroId'):
+    if isinstance(obj, dict) or hasattr(obj, "get"):
+        for k in ("hero_id", "hero", "heroId"):
             try:
                 iv = int(obj.get(k) or 0)
                 if iv > 0:
                     return iv
             except Exception:
                 pass
-    for n in ('hero_id', 'GetHeroId', 'heroId'):
+    for n in ("hero_id", "GetHeroId", "heroId"):
         try:
             v = getattr(obj, n, None)
         except Exception:
@@ -928,13 +1205,13 @@ def _hero_of(obj):
                 return iv
         except Exception:
             pass
-    for n in ('proto', 'hero_proto', 'avatar_proto', 'combat_proto', 'hero_skin_proto'):
+    for n in ("proto", "hero_proto", "avatar_proto", "combat_proto", "hero_skin_proto"):
         try:
             p = getattr(obj, n, None)
         except Exception:
             continue
         if isinstance(p, dict):
-            for k in ('hero_id', 'hero'):
+            for k in ("hero_id", "hero"):
                 try:
                     iv = int(p.get(k) or 0)
                     if iv > 0:
@@ -942,7 +1219,7 @@ def _hero_of(obj):
                 except Exception:
                     pass
     mid = 0
-    for n in ('model_id', 'modelId', 'GetModelId'):
+    for n in ("model_id", "modelId", "GetModelId"):
         try:
             v = getattr(obj, n, None)
         except Exception:
@@ -968,9 +1245,10 @@ def _refresh_model_map():
         return
     try:
         import gclient.data.lobby_item_data as lobby
+
         for v in lobby.data.values():
             try:
-                _model_to_hero[int(v.get('model_id'))] = int(v.get('hero_id'))
+                _model_to_hero[int(v.get("model_id"))] = int(v.get("hero_id"))
             except Exception:
                 pass
     except Exception:
@@ -981,7 +1259,7 @@ def _local_hero_id():
     global _hero_id_cache
     now = time.time()
     try:
-        ttl = 30.0 if bool(getattr(genv, 'is_in_hall', True)) else 2.0
+        ttl = 30.0 if bool(getattr(genv, "is_in_hall", True)) else 2.0
     except Exception:
         ttl = 30.0
     if _hero_id_cache is not None and now - _hero_id_cache[0] < ttl:
@@ -994,13 +1272,13 @@ def _local_hero_id():
 def _local_hero_id_uncached():
     _refresh_model_map()
     try:
-        hid = _hero_of(getattr(genv, 'player', None))
+        hid = _hero_of(getattr(genv, "player", None))
         if hid:
             return hid
     except Exception:
         pass
     try:
-        if not bool(getattr(genv, 'is_in_hall', True)):
+        if not bool(getattr(genv, "is_in_hall", True)):
             hid = _hero_of(_find_doll())
             if hid:
                 return hid
@@ -1013,40 +1291,98 @@ def _local_hero_id_uncached():
 
 
 BLOCK_WORDS = (
-    'report', 'ban', 'kick', 'appeal', 'antiplugin', 'anticheat', 'cheat', 'hack',
-    'qsec', 'storyticktrace', 'screenshot', 'warden', 'uploadbug',
-    'notifygotologinanti', 'checkneedreportbug', 'onreceivebugreport',
-    'execscript', 'windowshowstatus', 'collectdebugdata', 'uploadphoto', 'clientpopo',
-    'clientjarvisrecord', 'salogemulator', 'clientsalog',
-    'antiplayermove', 'uploadloginnetinfo', 'pharosnetlags', 'onpharosnetlags',
-    'screen_shot', 'captureimage', 'capturescreen', 'post_report', 'bug_report',
-    'uploadwtf', 'uploaddistancediff', 'uploadmessage', 'jarvis', 'popo',
-    'permanent_ban', 'anticheckandroid', 'findhoudiniso', 'setdevicelocalmark',
-    'writephydriveserial', 'collectclientlog'
+    "report",
+    "ban",
+    "kick",
+    "appeal",
+    "antiplugin",
+    "anticheat",
+    "cheat",
+    "hack",
+    "qsec",
+    "storyticktrace",
+    "screenshot",
+    "warden",
+    "uploadbug",
+    "notifygotologinanti",
+    "checkneedreportbug",
+    "onreceivebugreport",
+    "execscript",
+    "windowshowstatus",
+    "collectdebugdata",
+    "uploadphoto",
+    "clientpopo",
+    "clientjarvisrecord",
+    "salogemulator",
+    "clientsalog",
+    "antiplayermove",
+    "uploadloginnetinfo",
+    "pharosnetlags",
+    "onpharosnetlags",
+    "screen_shot",
+    "captureimage",
+    "capturescreen",
+    "post_report",
+    "bug_report",
+    "uploadwtf",
+    "uploaddistancediff",
+    "uploadmessage",
+    "jarvis",
+    "popo",
+    "permanent_ban",
+    "anticheckandroid",
+    "findhoudiniso",
+    "setdevicelocalmark",
+    "writephydriveserial",
+    "collectclientlog",
 )
 
-WHITELIST_RPC = (
-    'onanticheckessentialdata',
-)
+WHITELIST_RPC = ("onanticheckessentialdata",)
 
 KILL_RPC_METHODS = (
-    'ScreenShotDebug', 'TryUploadScreenShotDebug', 'UploadPhotoProfileDebug',
-    'CollectDebugData', 'OnCollectDebugData', 'ExecScriptAndUpload',
-    'AntiPcScreenShot', 'NotifyGotoLoginAnti', 'OnReceiveBugReport',
-    'ScreenShotToPopo', 'JavisRecordWithScreenShot', 'ClientJarvisRecord',
-    'UploadMessageWithScreenShot', 'PharosNetLags', 'OnPharosNetLags',
-    'CollectClientLogByBugType', 'CollectBugGraphStacks', 'CollectBugModelGraphStack',
-    'OnUploadJarvisStorage', 'RequestPermanentBanPublicity', 'UploadDistanceDiff'
+    "ScreenShotDebug",
+    "TryUploadScreenShotDebug",
+    "UploadPhotoProfileDebug",
+    "CollectDebugData",
+    "OnCollectDebugData",
+    "ExecScriptAndUpload",
+    "AntiPcScreenShot",
+    "NotifyGotoLoginAnti",
+    "OnReceiveBugReport",
+    "ScreenShotToPopo",
+    "JavisRecordWithScreenShot",
+    "ClientJarvisRecord",
+    "UploadMessageWithScreenShot",
+    "PharosNetLags",
+    "OnPharosNetLags",
+    "CollectClientLogByBugType",
+    "CollectBugGraphStacks",
+    "CollectBugModelGraphStack",
+    "OnUploadJarvisStorage",
+    "RequestPermanentBanPublicity",
+    "UploadDistanceDiff",
 )
 
+
 CLIENT_AC_NOOP = (
-    'ProcessNativeHotfix', 'AddNativeHotfix',
-    'FindHoudiniSO', 'AntiCheckAndroid', 'AntiPenetrateDrawMovePath',
-    'SetDeviceLocalMark', 'WritePhyDriveSerial', 'UploadWtfXxxx',
-    'CheckPythonThreadNum', 'TickCalcDistance', 'RecordDistanceDiff',
-    'RecordDistanceOnCombatStateChange', 'RecordCrouch2Dist',
-    'CalcDistanceWalk', 'CalcDistanceVehicle', 'GetTextCRC',
-    'GeneratePhyDriveSerial', 'RequestPermanentBanPublicity'
+    "ProcessNativeHotfix",
+    "AddNativeHotfix",
+    "FindHoudiniSO",
+    "AntiCheckAndroid",
+    "AntiPenetrateDrawMovePath",
+    "SetDeviceLocalMark",
+    "WritePhyDriveSerial",
+    "UploadWtfXxxx",
+    "CheckPythonThreadNum",
+    "TickCalcDistance",
+    "RecordDistanceDiff",
+    "RecordDistanceOnCombatStateChange",
+    "RecordCrouch2Dist",
+    "CalcDistanceWalk",
+    "CalcDistanceVehicle",
+    "GetTextCRC",
+    "GeneratePhyDriveSerial",
+    "RequestPermanentBanPublicity",
 )
 
 
@@ -1068,14 +1404,14 @@ def _fake_reply(method):
     try:
         m = str(method).lower()
     except Exception:
-        m = ''
-    if 'checkneedreportbug' in m:
+        m = ""
+    if "checkneedreportbug" in m:
         return False
-    if 'salog' in m:
+    if "salog" in m:
         return True
-    if 'uploaddistancediff' in m:
+    if "uploaddistancediff" in m:
         return True
-    if 'pharosnetlags' in m:
+    if "pharosnetlags" in m:
         return True
     return None
 
@@ -1083,9 +1419,10 @@ def _fake_reply(method):
 def _wrap_call_server(orig):
     def call(method, *args, **kwargs):
         if _flag(_read_cfg(), F_BLOCK_REPORT) and _blocked_method(method):
-            _sys_log('[sys:sec] blocked CallServer ' + str(method))
+            _sys_log("[sys:sec] blocked CallServer " + str(method))
             return _fake_reply(method)
         return orig(method, *args, **kwargs)
+
     call._m_wrapped = True
     call._m_gen = _my_gen
     return call
@@ -1093,10 +1430,13 @@ def _wrap_call_server(orig):
 
 def _wrap_sa_sys_log(orig, always=False):
     def salog(operation, *args, **kwargs):
-        if always or (_flag(_read_cfg(), F_BLOCK_REPORT) and _blocked_method(operation)):
-            _sys_log('[sys:sec] blocked SALog ' + str(operation))
+        if always or (
+            _flag(_read_cfg(), F_BLOCK_REPORT) and _blocked_method(operation)
+        ):
+            _sys_log("[sys:sec] blocked SALog " + str(operation))
             return True
         return orig(operation, *args, **kwargs)
+
     salog._m_wrapped = True
     salog._m_gen = _my_gen
     return salog
@@ -1104,19 +1444,21 @@ def _wrap_sa_sys_log(orig, always=False):
 
 def _fake_exec_script(orig):
     def exec_and_upload(self, callid, command, extra=None):
-        _sys_log('[sys:sec] intercepted ExecScriptAndUpload callid=' + str(callid))
+        _sys_log("[sys:sec] intercepted ExecScriptAndUpload callid=" + str(callid))
         try:
-            cmd_preview = ''
+            cmd_preview = ""
             if command:
                 try:
                     import base64, zlib
+
                     cmd_preview = str(zlib.decompress(base64.b64decode(command))[:30])
                 except Exception:
                     cmd_preview = str(command[:30])
-            self.CallServer('UploadExecResult', callid, cmd_preview, '', extra or {})
+            self.CallServer("UploadExecResult", callid, cmd_preview, "", extra or {})
         except Exception:
             pass
         return None
+
     exec_and_upload._m_wrapped = True
     exec_and_upload._m_gen = _my_gen
     return exec_and_upload
@@ -1124,13 +1466,14 @@ def _fake_exec_script(orig):
 
 def _fake_screenshot(orig):
     def screenshot(self, callback=None, *args, **kwargs):
-        _sys_log('[sys:sec] blocked ScreenShotDebug')
+        _sys_log("[sys:sec] blocked ScreenShotDebug")
         if callback and callable(callback):
             try:
                 callback()
             except Exception:
                 pass
         return None
+
     screenshot._m_wrapped = True
     screenshot._m_gen = _my_gen
     return screenshot
@@ -1138,13 +1481,14 @@ def _fake_screenshot(orig):
 
 def _fake_try_upload_screenshot(orig):
     def try_upload(self, callback=None, *args, **kwargs):
-        _sys_log('[sys:sec] blocked TryUploadScreenShotDebug')
+        _sys_log("[sys:sec] blocked TryUploadScreenShotDebug")
         if callback and callable(callback):
             try:
-                callback('')
+                callback("")
             except Exception:
                 pass
         return None
+
     try_upload._m_wrapped = True
     try_upload._m_gen = _my_gen
     return try_upload
@@ -1152,8 +1496,12 @@ def _fake_try_upload_screenshot(orig):
 
 def _fake_goto_login_anti(orig):
     def goto_login_anti(self, timestamp=0, ban_type=0, *args, **kwargs):
-        _sys_log('[sys:sec] intercepted and BLOCKED NotifyGotoLoginAnti timestamp=%r ban_type=%r' % (timestamp, ban_type))
+        _sys_log(
+            "[sys:sec] intercepted and BLOCKED NotifyGotoLoginAnti timestamp=%r ban_type=%r"
+            % (timestamp, ban_type)
+        )
         return None
+
     goto_login_anti._m_wrapped = True
     goto_login_anti._m_gen = _my_gen
     return goto_login_anti
@@ -1164,12 +1512,19 @@ def _patch_mmy_lighting():
         import MMyLighting
     except Exception:
         return
-    if getattr(MMyLighting, '_m_patched', False):
+    if getattr(MMyLighting, "_m_patched", False):
         return
     noops = (
-        'CaptureScreenImage', 'CaptureImage', 'RefreshProcessModules',
-        'SetModuleName', 'DealMem', 'DealMem2', 'SetDealMemoryType',
-        'InstallBuildin', 'DalvikHelper', 'AddLightsVTNum'
+        "CaptureScreenImage",
+        "CaptureImage",
+        "RefreshProcessModules",
+        "SetModuleName",
+        "DealMem",
+        "DealMem2",
+        "SetDealMemoryType",
+        "InstallBuildin",
+        "DalvikHelper",
+        "AddLightsVTNum",
     )
     for name in noops:
         try:
@@ -1177,37 +1532,74 @@ def _patch_mmy_lighting():
         except Exception:
             pass
     zero_funcs = (
-        'CheckLights', 'CheckLightsVT', 'DoEnumN', 'DoEnumW',
-        'DealMemResult', 'DealMem2AddrResult', 'ACSM1', 'GetACSM1Code',
-        'IsUsePatcher'
+        "CheckLights",
+        "CheckLightsVT",
+        "DoEnumN",
+        "DoEnumW",
+        "DealMemResult",
+        "DealMem2AddrResult",
+        "ACSM1",
+        "GetACSM1Code",
+        "IsUsePatcher",
     )
     for name in zero_funcs:
         try:
             setattr(MMyLighting, name, lambda *a, **k: 0)
         except Exception:
             pass
-    empty_list_funcs = ('GetEnumResultN', 'GetEnumResultW')
+    empty_list_funcs = ("GetEnumResultN", "GetEnumResultW")
     for name in empty_list_funcs:
         try:
             setattr(MMyLighting, name, lambda *a, **k: [])
         except Exception:
             pass
-    empty_str_funcs = ('GetACSM1Msg', 'GetACSM1Context', 'GetACSM1CurrentContext')
+    empty_str_funcs = ("GetACSM1Msg", "GetACSM1Context", "GetACSM1CurrentContext")
     for name in empty_str_funcs:
         try:
-            setattr(MMyLighting, name, lambda *a, **k: '')
+            setattr(MMyLighting, name, lambda *a, **k: "")
         except Exception:
             pass
     obf_names = (
-        'O00O2196I11I', 'O00O3950I11I', 'O00O4860I11I', 'O00O3250I11I', 'O00O9469I11I',
-        'O00O6429I11I', 'O00O9084I11I', 'O00O3726I11I', 'O00O7075I11I', 'O00O6143I11I',
-        'O00O3552I11I', 'O00O8742I11I', 'O00O9842I11I', 'O00O6520I11I', 'O00O7173I11I',
-        'O00O7911I11I', 'O00O1401I11I', 'O00O9576I11I', 'O00O1398I11I', 'O00O2205I11I',
-        'O00O2442I11I', 'O00O4434I11I', 'O00O2855I11I', 'O00O5686I11I', 'O00O9970I11I',
-        'O00O1036I11I', 'O00O6957I11I', 'O00O8320I11I', 'O00O4295I11I', 'O00O8413I11I',
-        'O00O5941I11I', 'O00O3829I11I', 'O00O6881I11I', 'O00O5111I11I', 'O00O9725I11I',
-        'O00O6203I11I',
-        'O0O01001lIIl', 'O0O01003lIIl', 'O0O01004lIIl', 'O0O01005lIIl'
+        "O00O2196I11I",
+        "O00O3950I11I",
+        "O00O4860I11I",
+        "O00O3250I11I",
+        "O00O9469I11I",
+        "O00O6429I11I",
+        "O00O9084I11I",
+        "O00O3726I11I",
+        "O00O7075I11I",
+        "O00O6143I11I",
+        "O00O3552I11I",
+        "O00O8742I11I",
+        "O00O9842I11I",
+        "O00O6520I11I",
+        "O00O7173I11I",
+        "O00O7911I11I",
+        "O00O1401I11I",
+        "O00O9576I11I",
+        "O00O1398I11I",
+        "O00O2205I11I",
+        "O00O2442I11I",
+        "O00O4434I11I",
+        "O00O2855I11I",
+        "O00O5686I11I",
+        "O00O9970I11I",
+        "O00O1036I11I",
+        "O00O6957I11I",
+        "O00O8320I11I",
+        "O00O4295I11I",
+        "O00O8413I11I",
+        "O00O5941I11I",
+        "O00O3829I11I",
+        "O00O6881I11I",
+        "O00O5111I11I",
+        "O00O9725I11I",
+        "O00O6203I11I",
+        "O0O01001lIIl",
+        "O0O01003lIIl",
+        "O0O01004lIIl",
+        "O0O01005lIIl",
     )
     for name in obf_names:
         try:
@@ -1215,13 +1607,14 @@ def _patch_mmy_lighting():
         except Exception:
             pass
     MMyLighting._m_patched = True
-    _sys_log('[sys:sec] MMyLighting scanners neutralized')
+    _sys_log("[sys:sec] MMyLighting scanners neutralized")
 
 
 def _patch_mplatform():
     try:
         import MPlatform
-        if hasattr(MPlatform, 'ScreenShotInMemory'):
+
+        if hasattr(MPlatform, "ScreenShotInMemory"):
             MPlatform.ScreenShotInMemory = lambda *a, **k: None
     except Exception:
         pass
@@ -1230,27 +1623,34 @@ def _patch_mplatform():
 def _patch_http_client():
     try:
         from gshare.http import HttpClient
-        orig_req = getattr(HttpClient, 'http_request', None)
-        if callable(orig_req) and not getattr(orig_req, '_m_wrapped', False):
-            def safe_http_request(self, request, timeout=5.0, callback=None, *args, **kwargs):
-                url = str(getattr(request, 'url', '') or '')
-                host = str(getattr(request, 'host', '') or '')
-                if 'mastone' in host or 'bug_report' in url:
-                    _sys_log('[sys:sec] dropped telemetry HTTP POST to ' + host + url)
+
+        orig_req = getattr(HttpClient, "http_request", None)
+        if callable(orig_req) and not getattr(orig_req, "_m_wrapped", False):
+
+            def safe_http_request(
+                self, request, timeout=5.0, callback=None, *args, **kwargs
+            ):
+                url = str(getattr(request, "url", "") or "")
+                host = str(getattr(request, "host", "") or "")
+                if "mastone" in host or "bug_report" in url:
+                    _sys_log("[sys:sec] dropped telemetry HTTP POST to " + host + url)
                     if callback and callable(callback):
+
                         class FakeReply:
                             status = 200
                             content = b'{"status":200}'
+
                         try:
                             callback(request, FakeReply())
                         except Exception:
                             pass
                     return None
                 return orig_req(self, request, timeout, callback, *args, **kwargs)
+
             safe_http_request._m_wrapped = True
             safe_http_request._m_gen = _my_gen
             HttpClient.http_request = safe_http_request
-            _sys_log('[sys:sec] HttpClient bug_report sink patched')
+            _sys_log("[sys:sec] HttpClient bug_report sink patched")
     except Exception:
         pass
 
@@ -1258,24 +1658,34 @@ def _patch_http_client():
 def _patch_pyqsec():
     try:
         import gclient.framework.util.qsec as pyqsec
-        cls = getattr(pyqsec, 'PyQSec', None)
+
+        cls = getattr(pyqsec, "PyQSec", None)
         if cls:
-            for fn_name in ('Check', 'CheckWindowsQsecsdk', 'CheckAndoridQsecsdk',
-                            'OnRecoilEnterCheck', 'EnvVolumeCheck', 'FindQSec',
-                            'QSecInitWindows', 'QSecInitAndroid', 'QSecInitIOS'):
+            for fn_name in (
+                "Check",
+                "CheckWindowsQsecsdk",
+                "CheckAndoridQsecsdk",
+                "OnRecoilEnterCheck",
+                "EnvVolumeCheck",
+                "FindQSec",
+                "QSecInitWindows",
+                "QSecInitAndroid",
+                "QSecInitIOS",
+            ):
                 try:
                     setattr(cls, fn_name, lambda self, *a, **k: None)
                 except Exception:
                     pass
             try:
-                setattr(cls, 'CheckThread', lambda self, *a, **k: -1)
+                setattr(cls, "CheckThread", lambda self, *a, **k: -1)
             except Exception:
                 pass
         # Sweep active PyQSec instances in memory
         try:
             import gc
+
             for obj in gc.get_objects():
-                if obj.__class__.__name__ == 'PyQSec':
+                if obj.__class__.__name__ == "PyQSec":
                     obj.windows_qsecsdk_switch = False
                     obj.andorid_qsecsdk_switch = False
                     obj.qsec_start_addr = 0
@@ -1285,9 +1695,9 @@ def _patch_pyqsec():
                     obj.game_end_addr = 0
         except Exception:
             pass
-        if hasattr(genv, 'pyqsec'):
+        if hasattr(genv, "pyqsec"):
             genv.pyqsec = None
-        _sys_log('[sys:sec] PyQSec checks neutralized')
+        _sys_log("[sys:sec] PyQSec checks neutralized")
     except Exception:
         pass
 
@@ -1296,59 +1706,81 @@ def _patch_anti_plugin_modules():
     patched = 0
     try:
         import gclient.gamesystem.entities.avatarmembers.cimp_anti_plugin as gs_ac
+
         gs_ac.SetDeviceLocalMark = lambda *a, **k: None
         gs_ac.WritePhyDriveSerial = lambda *a, **k: None
-        gs_ac.GeneratePhyDriveSerial = lambda *a, **k: 'clean-serial-0-0'
+        gs_ac.GeneratePhyDriveSerial = lambda *a, **k: "clean-serial-0-0"
         gs_ac.GetTextCRC = lambda *a, **k: (0, 0, 0)
         patched += 4
     except Exception:
         pass
     try:
         import gclient.gameplay.logic_base.entities.combatavatarmembers.cimp_combat_antiplugin as cb_ac
-        cls = getattr(cb_ac, 'PlayerCombatAvatarMember', None)
+
+        cls = getattr(cb_ac, "PlayerCombatAvatarMember", None)
         if cls:
-            for name in ('TickCalcDistance', 'RecordDistanceDiff', 'RecordDistanceOnCombatStateChange',
-                         'RecordCrouch2Dist', 'CalcDistanceWalk', 'CalcDistanceVehicle'):
+            for name in (
+                "TickCalcDistance",
+                "RecordDistanceDiff",
+                "RecordDistanceOnCombatStateChange",
+                "RecordCrouch2Dist",
+                "CalcDistanceWalk",
+                "CalcDistanceVehicle",
+            ):
                 setattr(cls, name, lambda self, *a, **k: None)
                 patched += 1
     except Exception:
         pass
     try:
         import gclient.gamesystem.entities.avatarmembers.cimp_permanent_ban_publicity as pbp
-        cls = getattr(pbp, 'AvatarMember', None)
+
+        cls = getattr(pbp, "AvatarMember", None)
         if cls:
-            setattr(cls, 'RequestPermanentBanPublicity', lambda self, *a, **k: None)
+            setattr(cls, "RequestPermanentBanPublicity", lambda self, *a, **k: None)
             patched += 1
     except Exception:
         pass
     if patched > 0:
-        _sys_log('[sys:sec] anti-plugin modules patched (%d targets)' % patched)
+        _sys_log("[sys:sec] anti-plugin modules patched (%d targets)" % patched)
 
 
 def _scrub_disk_markers():
     try:
         import tempfile, shutil
+
         paths_to_clean = []
         td = tempfile.gettempdir()
-        paths_to_clean.append(os.path.join(td, '4040BDD0BA0f042.pyo'))
-        paths_to_clean.append(os.path.join(td, '4051BDD0000f042.pyo'))
+        paths_to_clean.append(os.path.join(td, "4040BDD0BA0f042.pyo"))
+        paths_to_clean.append(os.path.join(td, "4051BDD0000f042.pyo"))
         parent_td = os.path.dirname(td)
-        paths_to_clean.append(os.path.join(parent_td, '4040BDD0BA0f042.pyo'))
-        paths_to_clean.append(os.path.join(parent_td, '4051BDD0000f042.pyo'))
-        cur_drive = os.path.splitdrive(td)[0] or 'C:'
-        common_files = os.path.join(cur_drive, 'Program Files (x86)', 'Common Files')
-        for d in ('ApexsCorporation', 'MicrosoftCorporation'):
+        paths_to_clean.append(os.path.join(parent_td, "4040BDD0BA0f042.pyo"))
+        paths_to_clean.append(os.path.join(parent_td, "4051BDD0000f042.pyo"))
+        cur_drive = os.path.splitdrive(td)[0] or "C:"
+        common_files = os.path.join(cur_drive, "Program Files (x86)", "Common Files")
+        for d in ("ApexsCorporation", "MicrosoftCorporation"):
             paths_to_clean.append(os.path.join(common_files, d))
         try:
             import MLauncher
-            pr = getattr(MLauncher, 'PATCHROOT', '')
+
+            pr = getattr(MLauncher, "PATCHROOT", "")
             if pr and os.path.exists(pr):
-                paths_to_clean.append(os.path.join(pr, 'UIScript', '4040BDD0BA0f042.pyo'))
-                paths_to_clean.append(os.path.join(pr, 'UIScript', '4051BDD0000f042.pyo'))
-                paths_to_clean.append(os.path.join(pr, '0d', '0d0ab9a4-df96-4d5-9a862-967c2abca6f'))
-                paths_to_clean.append(os.path.join(pr, '0a', '0a0ab8a4-df96-4d5-9a862-967c2adca6f'))
+                paths_to_clean.append(
+                    os.path.join(pr, "UIScript", "4040BDD0BA0f042.pyo")
+                )
+                paths_to_clean.append(
+                    os.path.join(pr, "UIScript", "4051BDD0000f042.pyo")
+                )
+                paths_to_clean.append(
+                    os.path.join(pr, "0d", "0d0ab9a4-df96-4d5-9a862-967c2abca6f")
+                )
+                paths_to_clean.append(
+                    os.path.join(pr, "0a", "0a0ab8a4-df96-4d5-9a862-967c2adca6f")
+                )
                 import glob
-                for hf in glob.glob(os.path.join(pr, '032dc4cac2903ad0fa44ccdd81a20d7da*')):
+
+                for hf in glob.glob(
+                    os.path.join(pr, "032dc4cac2903ad0fa44ccdd81a20d7da*")
+                ):
                     paths_to_clean.append(hf)
         except Exception:
             pass
@@ -1365,7 +1797,7 @@ def _scrub_disk_markers():
             except Exception:
                 pass
         if removed > 0:
-            _sys_log('[sys:sec] scrubbed %d anticheat markers from disk' % removed)
+            _sys_log("[sys:sec] scrubbed %d anticheat markers from disk" % removed)
     except Exception:
         pass
 
@@ -1373,10 +1805,12 @@ def _scrub_disk_markers():
 def _guard_story_pipeline():
     try:
         import gclient.framework.util.story_tick as st
-        cls = getattr(st, 'StoryTick', None)
+
+        cls = getattr(st, "StoryTick", None)
         if cls:
-            orig_doAdd = getattr(cls, 'doAdd', None)
-            if callable(orig_doAdd) and not getattr(orig_doAdd, '_m_wrapped', False):
+            orig_doAdd = getattr(cls, "doAdd", None)
+            if callable(orig_doAdd) and not getattr(orig_doAdd, "_m_wrapped", False):
+
                 def safe_doAdd(self, func, frames):
                     gradings = self.gradings
                     if frames not in gradings:
@@ -1385,11 +1819,12 @@ def _guard_story_pipeline():
                     gradings[frames].add(func)
                     self.errors[func] = 0
                     return None
+
                 safe_doAdd._m_wrapped = True
                 safe_doAdd._m_gen = _my_gen
                 cls.doAdd = safe_doAdd
         genv.StoryTickTrace = False
-        _sys_log('[sys:sec] StoryTick detection neutralized')
+        _sys_log("[sys:sec] StoryTick detection neutralized")
     except Exception:
         pass
 
@@ -1401,12 +1836,21 @@ def _install_excepthook_guard():
     global _orig_excepthook
     if _orig_excepthook is None:
         _orig_excepthook = sys.excepthook
+
     def safe_excepthook(exctype, value, tb):
         try:
-            tb_str = ''.join(traceback.format_exception(exctype, value, tb))
-            cheat_keywords = ('bs_runtime', 'bs_cheat', 'pyexec', 'cmd.py', 'bs_overlay')
+            tb_str = "".join(traceback.format_exception(exctype, value, tb))
+            cheat_keywords = (
+                "bs_runtime",
+                "bs_cheat",
+                "pyexec",
+                "cmd.py",
+                "bs_overlay",
+            )
             if any(k in tb_str for k in cheat_keywords):
-                _sys_log('[sys:sec] suppressed cheat exception from NetEase crash reporter')
+                _sys_log(
+                    "[sys:sec] suppressed cheat exception from NetEase crash reporter"
+                )
                 return
         except Exception:
             pass
@@ -1415,6 +1859,7 @@ def _install_excepthook_guard():
                 return _orig_excepthook(exctype, value, tb)
             except Exception:
                 pass
+
     safe_excepthook._m_wrapped = True
     safe_excepthook._m_gen = _my_gen
     sys.excepthook = safe_excepthook
@@ -1424,69 +1869,107 @@ def _install_class_hooks():
     patched = 0
     try:
         from gclient.framework.entities.avatar import PlayerAvatar, Avatar
+
         for cls in (PlayerAvatar, Avatar):
-            for attr in ('CallServer', 'CallServerOld', 'CallServerNew'):
+            for attr in ("CallServer", "CallServerOld", "CallServerNew"):
                 orig = getattr(cls, attr, None)
-                if callable(orig) and not getattr(orig, '_m_wrapped', False):
+                if callable(orig) and not getattr(orig, "_m_wrapped", False):
                     setattr(cls, attr, _wrap_call_server(orig))
                     patched += 1
-            if hasattr(cls, 'NotifyGotoLoginAnti'):
-                orig = getattr(cls, 'NotifyGotoLoginAnti')
-                if callable(orig) and not getattr(orig, '_m_wrapped', False):
-                    setattr(cls, 'NotifyGotoLoginAnti', _fake_goto_login_anti(orig))
+            if hasattr(cls, "NotifyGotoLoginAnti"):
+                orig = getattr(cls, "NotifyGotoLoginAnti")
+                if callable(orig) and not getattr(orig, "_m_wrapped", False):
+                    setattr(cls, "NotifyGotoLoginAnti", _fake_goto_login_anti(orig))
                     patched += 1
-            if hasattr(cls, 'UploadWtfXxxx'):
-                setattr(cls, 'UploadWtfXxxx', lambda self, *a, **k: None)
+            if hasattr(cls, "UploadWtfXxxx"):
+                setattr(cls, "UploadWtfXxxx", lambda self, *a, **k: None)
                 patched += 1
-            if hasattr(cls, 'CheckNeedReportBug'):
-                setattr(cls, 'CheckNeedReportBug', lambda self, *a, **k: False)
+            if hasattr(cls, "CheckNeedReportBug"):
+                setattr(cls, "CheckNeedReportBug", lambda self, *a, **k: False)
                 patched += 1
     except Exception:
         pass
 
     try:
-        from gclient.framework.entities.avatarmembers.cimp_debug import PlayerAvatarMember
-        for attr, always in (('SALogToServer', False), ('SALogToServerLite', False), ('SALogToServerBsStat', True)):
+        from gclient.framework.entities.avatarmembers.cimp_debug import (
+            PlayerAvatarMember,
+        )
+
+        for attr, always in (
+            ("SALogToServer", False),
+            ("SALogToServerLite", False),
+            ("SALogToServerBsStat", True),
+        ):
             orig = getattr(PlayerAvatarMember, attr, None)
-            if callable(orig) and not getattr(orig, '_m_wrapped', False):
+            if callable(orig) and not getattr(orig, "_m_wrapped", False):
                 setattr(PlayerAvatarMember, attr, _wrap_sa_sys_log(orig, always))
                 patched += 1
-        if hasattr(PlayerAvatarMember, 'ExecScriptAndUpload'):
-            orig = getattr(PlayerAvatarMember, 'ExecScriptAndUpload')
-            if callable(orig) and not getattr(orig, '_m_wrapped', False):
-                setattr(PlayerAvatarMember, 'ExecScriptAndUpload', _fake_exec_script(orig))
+        if hasattr(PlayerAvatarMember, "ExecScriptAndUpload"):
+            orig = getattr(PlayerAvatarMember, "ExecScriptAndUpload")
+            if callable(orig) and not getattr(orig, "_m_wrapped", False):
+                setattr(
+                    PlayerAvatarMember, "ExecScriptAndUpload", _fake_exec_script(orig)
+                )
                 patched += 1
-        if hasattr(PlayerAvatarMember, 'ScreenShotDebug'):
-            orig = getattr(PlayerAvatarMember, 'ScreenShotDebug')
-            if callable(orig) and not getattr(orig, '_m_wrapped', False):
-                setattr(PlayerAvatarMember, 'ScreenShotDebug', _fake_screenshot(orig))
+        if hasattr(PlayerAvatarMember, "ScreenShotDebug"):
+            orig = getattr(PlayerAvatarMember, "ScreenShotDebug")
+            if callable(orig) and not getattr(orig, "_m_wrapped", False):
+                setattr(PlayerAvatarMember, "ScreenShotDebug", _fake_screenshot(orig))
                 patched += 1
-        if hasattr(PlayerAvatarMember, 'TryUploadScreenShotDebug'):
-            orig = getattr(PlayerAvatarMember, 'TryUploadScreenShotDebug')
-            if callable(orig) and not getattr(orig, '_m_wrapped', False):
-                setattr(PlayerAvatarMember, 'TryUploadScreenShotDebug', _fake_try_upload_screenshot(orig))
+        if hasattr(PlayerAvatarMember, "TryUploadScreenShotDebug"):
+            orig = getattr(PlayerAvatarMember, "TryUploadScreenShotDebug")
+            if callable(orig) and not getattr(orig, "_m_wrapped", False):
+                setattr(
+                    PlayerAvatarMember,
+                    "TryUploadScreenShotDebug",
+                    _fake_try_upload_screenshot(orig),
+                )
                 patched += 1
-        for attr in ('UploadPhotoProfileDebug', 'CollectDebugData', 'OnCollectDebugData',
-                     'AntiPcScreenShot', 'NotifyGotoLoginAnti', 'OnReceiveBugReport',
-                     'ScreenShotToPopo', 'JavisRecordWithScreenShot', 'ClientJarvisRecord',
-                     'UploadMessageWithScreenShot', 'PharosNetLags', 'OnPharosNetLags',
-                     'CollectClientLogByBugType', 'CollectClientLogByBugType_100',
-                     'CollectClientLogByBugType_101', 'CollectClientLogByBugType_102',
-                     'CollectClientLogByBugType_1000', 'CollectBugGraphStacks',
-                     'CollectBugModelGraphStack', 'OnUploadJarvisStorage',
-                     'GetLast60SecLog', 'OnServerLog'):
+        for attr in (
+            "UploadPhotoProfileDebug",
+            "CollectDebugData",
+            "OnCollectDebugData",
+            "AntiPcScreenShot",
+            "NotifyGotoLoginAnti",
+            "OnReceiveBugReport",
+            "ScreenShotToPopo",
+            "JavisRecordWithScreenShot",
+            "ClientJarvisRecord",
+            "UploadMessageWithScreenShot",
+            "PharosNetLags",
+            "OnPharosNetLags",
+            "CollectClientLogByBugType",
+            "CollectClientLogByBugType_100",
+            "CollectClientLogByBugType_101",
+            "CollectClientLogByBugType_102",
+            "CollectClientLogByBugType_1000",
+            "CollectBugGraphStacks",
+            "CollectBugModelGraphStack",
+            "OnUploadJarvisStorage",
+            "GetLast60SecLog",
+            "OnServerLog",
+        ):
             if hasattr(PlayerAvatarMember, attr):
                 setattr(PlayerAvatarMember, attr, lambda self, *a, **k: None)
                 patched += 1
-        if hasattr(PlayerAvatarMember, 'CheckNeedReportBug'):
-            setattr(PlayerAvatarMember, 'CheckNeedReportBug', lambda self, *a, **k: False)
+        if hasattr(PlayerAvatarMember, "CheckNeedReportBug"):
+            setattr(
+                PlayerAvatarMember, "CheckNeedReportBug", lambda self, *a, **k: False
+            )
             patched += 1
     except Exception:
         pass
 
     try:
-        from gclient.gameplay.logic_base.entities.combatavatarmembers.cimp_anti_plugin import PlayerCombatAvatarMember
-        for attr in ('ProcessNativeHotfix', 'AddNativeHotfix', 'AntiPenetrateDrawMovePath'):
+        from gclient.gameplay.logic_base.entities.combatavatarmembers.cimp_anti_plugin import (
+            PlayerCombatAvatarMember,
+        )
+
+        for attr in (
+            "ProcessNativeHotfix",
+            "AddNativeHotfix",
+            "AntiPenetrateDrawMovePath",
+        ):
             if hasattr(PlayerCombatAvatarMember, attr):
                 setattr(PlayerCombatAvatarMember, attr, lambda self, *a, **k: None)
                 patched += 1
@@ -1494,9 +1977,18 @@ def _install_class_hooks():
         pass
 
     try:
-        from gclient.gameplay.logic_base.entities.combatavatarmembers.cimp_combat_antiplugin import PlayerCombatAvatarMember as CombatAntiMember
-        for attr in ('TickCalcDistance', 'RecordDistanceDiff', 'RecordDistanceOnCombatStateChange',
-                     'RecordCrouch2Dist', 'CalcDistanceWalk', 'CalcDistanceVehicle'):
+        from gclient.gameplay.logic_base.entities.combatavatarmembers.cimp_combat_antiplugin import (
+            PlayerCombatAvatarMember as CombatAntiMember,
+        )
+
+        for attr in (
+            "TickCalcDistance",
+            "RecordDistanceDiff",
+            "RecordDistanceOnCombatStateChange",
+            "RecordCrouch2Dist",
+            "CalcDistanceWalk",
+            "CalcDistanceVehicle",
+        ):
             if hasattr(CombatAntiMember, attr):
                 setattr(CombatAntiMember, attr, lambda self, *a, **k: None)
                 patched += 1
@@ -1504,8 +1996,16 @@ def _install_class_hooks():
         pass
 
     try:
-        from gclient.gamesystem.entities.avatarmembers.cimp_anti_plugin import PlayerAvatarMember as GsPlayerAvatarMember
-        for attr in ('FindHoudiniSO', 'AntiCheckAndroid', 'SetDeviceLocalMark', 'WritePhyDriveSerial'):
+        from gclient.gamesystem.entities.avatarmembers.cimp_anti_plugin import (
+            PlayerAvatarMember as GsPlayerAvatarMember,
+        )
+
+        for attr in (
+            "FindHoudiniSO",
+            "AntiCheckAndroid",
+            "SetDeviceLocalMark",
+            "WritePhyDriveSerial",
+        ):
             if hasattr(GsPlayerAvatarMember, attr):
                 setattr(GsPlayerAvatarMember, attr, lambda self, *a, **k: None)
                 patched += 1
@@ -1513,38 +2013,50 @@ def _install_class_hooks():
         pass
 
     try:
-        from gclient.gamesystem.entities.avatarmembers.cimp_permanent_ban_publicity import AvatarMember as BanPublicityMember
-        if hasattr(BanPublicityMember, 'RequestPermanentBanPublicity'):
-            setattr(BanPublicityMember, 'RequestPermanentBanPublicity', lambda self, *a, **k: None)
+        from gclient.gamesystem.entities.avatarmembers.cimp_permanent_ban_publicity import (
+            AvatarMember as BanPublicityMember,
+        )
+
+        if hasattr(BanPublicityMember, "RequestPermanentBanPublicity"):
+            setattr(
+                BanPublicityMember,
+                "RequestPermanentBanPublicity",
+                lambda self, *a, **k: None,
+            )
             patched += 1
     except Exception:
         pass
 
     try:
         from gclient.framework.entities.space import Space
-        if hasattr(Space, 'CheckPythonThreadNum'):
-            setattr(Space, 'CheckPythonThreadNum', lambda self, *a, **k: None)
+
+        if hasattr(Space, "CheckPythonThreadNum"):
+            setattr(Space, "CheckPythonThreadNum", lambda self, *a, **k: None)
             patched += 1
     except Exception:
         pass
 
-    _sys_log('[sys:sec] class-level hooks installed (%d targets)' % (patched,))
+    _sys_log("[sys:sec] class-level hooks installed (%d targets)" % (patched,))
 
 
 def _install_instance_hooks():
     targets = []
-    for obj in (getattr(genv, 'avatar', None),
-                getattr(genv, 'player', None),
-                getattr(genv, 'area', None),
-                getattr(getattr(genv, 'player', None), 'combat_avatar', None)):
+    for obj in (
+        getattr(genv, "avatar", None),
+        getattr(genv, "player", None),
+        getattr(genv, "area", None),
+        getattr(getattr(genv, "player", None), "combat_avatar", None),
+    ):
         if obj is not None and all(obj is not x for x in targets):
             targets.append(obj)
 
     def stale(fn):
-        return getattr(fn, '_m_wrapped', False) and getattr(fn, '_m_gen', None) == _my_gen
+        return (
+            getattr(fn, "_m_wrapped", False) and getattr(fn, "_m_gen", None) == _my_gen
+        )
 
     for obj in targets:
-        for attr in ('CallServer', 'CallServerOld', 'CallServerNew'):
+        for attr in ("CallServer", "CallServerOld", "CallServerNew"):
             try:
                 orig = getattr(obj, attr, None)
             except Exception:
@@ -1556,7 +2068,11 @@ def _install_instance_hooks():
             except Exception:
                 pass
 
-        for attr, always in (('SALogToServer', False), ('SALogToServerLite', False), ('SALogToServerBsStat', True)):
+        for attr, always in (
+            ("SALogToServer", False),
+            ("SALogToServerLite", False),
+            ("SALogToServerBsStat", True),
+        ):
             try:
                 orig = getattr(obj, attr, None)
             except Exception:
@@ -1575,13 +2091,13 @@ def _install_instance_hooks():
                 continue
             if not callable(orig) or stale(orig):
                 continue
-            if attr == 'ExecScriptAndUpload':
+            if attr == "ExecScriptAndUpload":
                 setattr(obj, attr, _fake_exec_script(orig))
-            elif attr == 'ScreenShotDebug':
+            elif attr == "ScreenShotDebug":
                 setattr(obj, attr, _fake_screenshot(orig))
-            elif attr == 'TryUploadScreenShotDebug':
+            elif attr == "TryUploadScreenShotDebug":
                 setattr(obj, attr, _fake_try_upload_screenshot(orig))
-            elif attr == 'NotifyGotoLoginAnti':
+            elif attr == "NotifyGotoLoginAnti":
                 setattr(obj, attr, _fake_goto_login_anti(orig))
             else:
                 setattr(obj, attr, lambda *a, **k: None)
@@ -1594,8 +2110,8 @@ def _install_instance_hooks():
                 pass
 
         try:
-            if hasattr(obj, 'CheckNeedReportBug'):
-                setattr(obj, 'CheckNeedReportBug', lambda *a, **k: False)
+            if hasattr(obj, "CheckNeedReportBug"):
+                setattr(obj, "CheckNeedReportBug", lambda *a, **k: False)
         except Exception:
             pass
 
@@ -1614,26 +2130,27 @@ def _install_hooks():
         _install_excepthook_guard()
         _install_instance_hooks()
         _hooks_done = True
-        av = getattr(genv, 'avatar', None)
+        av = getattr(genv, "avatar", None)
         if av:
             _hook_avatar_id = id(av)
     except Exception:
-        _sys_log('[sys:sec] install_hooks error: ' + traceback.format_exc())
+        _sys_log("[sys:sec] install_hooks error: " + traceback.format_exc())
 
 
 def _get_cam():
     try:
         import MEngine
+
         return MEngine.GetGameplay().Player.Camera
     except Exception:
         return None
 
 
 def _get_placer():
-    cam = getattr(genv, 'camera', None)
+    cam = getattr(genv, "camera", None)
     if cam is None:
         return None
-    p = getattr(cam, 'placer', None)
+    p = getattr(cam, "placer", None)
     if p is not None:
         return p
     try:
@@ -1648,24 +2165,35 @@ def _local():
     c = _local_cache
     if c is not None and now - c[0] < 0.10:
         return c[1], c[2], c[3], c[4]
-    p = getattr(genv, 'player', None)
+    p = getattr(genv, "player", None)
     av = None
     if p is not None:
-        av = _call_attr(p, ('combat_avatar', 'main_avatar', 'avatar', 'entity', 'controlled_entity',
-                            'GetCombatAvatar', 'GetMainAvatar', 'GetAvatar'))
-    if av is None and _entity_flag(p, 'IsCombatAvatar'):
+        av = _call_attr(
+            p,
+            (
+                "combat_avatar",
+                "main_avatar",
+                "avatar",
+                "entity",
+                "controlled_entity",
+                "GetCombatAvatar",
+                "GetMainAvatar",
+                "GetAvatar",
+            ),
+        )
+    if av is None and _entity_flag(p, "IsCombatAvatar"):
         av = p
     if av is None:
         try:
-            if not getattr(genv, 'is_in_hall', True):
-                av = getattr(genv, 'avatar', None)
+            if not getattr(genv, "is_in_hall", True):
+                av = getattr(genv, "avatar", None)
         except Exception:
             pass
-    lid = _call_attr(av, ('id', 'entity_id')) if av is not None else None
+    lid = _call_attr(av, ("id", "entity_id")) if av is not None else None
     team = _team_id(av) or _team_id(p)
-    pos = _call_attr(av, ('position', 'pos')) if av is not None else None
+    pos = _call_attr(av, ("position", "pos")) if av is not None else None
     if pos is None and p is not None:
-        pos = _call_attr(p, ('position', 'pos'))
+        pos = _call_attr(p, ("position", "pos"))
     res = (av, lid, team, _vec(pos))
     _local_cache = (now,) + res
     return res
@@ -1683,11 +2211,11 @@ def _normalize_team_id(value):
     if value is None:
         return None
     text = str(value).strip()
-    return text if text not in ('', '0', '-1', 'None') else None
+    return text if text not in ("", "0", "-1", "None") else None
 
 
 def _team_id(e):
-    for name in ('combat_team_id', 'team_id'):
+    for name in ("combat_team_id", "team_id"):
         try:
             team = _normalize_team_id(_call_attr(e, (name,)))
             if team is not None:
@@ -1698,63 +2226,108 @@ def _team_id(e):
 
 
 def _is_vehicle(e):
-    if any(_entity_flag(e, name) for name in ('IsVehicle', 'IsAircraft', 'IsHelicopter')):
+    if any(
+        _entity_flag(e, name) for name in ("IsVehicle", "IsAircraft", "IsHelicopter")
+    ):
         return True
     # A player riding a vehicle remains a player; its vehicle_id is not a type marker.
-    avatar = any(_entity_flag(e, name) for name in ('IsPlayerCombatAvatar', 'IsRobotCombatAvatar', 'IsDummyCombatAvatar'))
-    return not avatar and any(word in type(e).__name__.lower() for word in ('vehicle', 'aircraft', 'helicopter'))
+    avatar = any(
+        _entity_flag(e, name)
+        for name in (
+            "IsPlayerCombatAvatar",
+            "IsRobotCombatAvatar",
+            "IsDummyCombatAvatar",
+        )
+    )
+    return not avatar and any(
+        word in type(e).__name__.lower()
+        for word in ("vehicle", "aircraft", "helicopter")
+    )
 
 
 def _is_skill_object(e):
     # Check entity-type markers, never player skill/effect IDs or active buffs.
-    markers = ('IsMagicField', 'IsAttackDrone', 'IsHolographicRobot', 'IsSkillEntity',
-               'IsSkillObject', 'IsProjectile', 'IsBullet', 'IsTrap', 'IsTurret',
-               'IsSummon', 'IsDecoy', 'IsShaderPrecompileListRobot')
+    markers = (
+        "IsMagicField",
+        "IsAttackDrone",
+        "IsHolographicRobot",
+        "IsSkillEntity",
+        "IsSkillObject",
+        "IsProjectile",
+        "IsBullet",
+        "IsTrap",
+        "IsTurret",
+        "IsSummon",
+        "IsDecoy",
+        "IsShaderPrecompileListRobot",
+    )
     if any(_entity_flag(e, name) for name in markers):
         return True
-    names = (cls.__name__.lower().replace('_', '') for cls in type(e).__mro__)
-    kinds = ('magicfield', 'skillentity', 'skillobject', 'projectile', 'attackdrone',
-             'holographicrobot', 'decoy', 'summoned', 'turret', 'trapentity')
+    names = (cls.__name__.lower().replace("_", "") for cls in type(e).__mro__)
+    kinds = (
+        "magicfield",
+        "skillentity",
+        "skillobject",
+        "projectile",
+        "attackdrone",
+        "holographicrobot",
+        "decoy",
+        "summoned",
+        "turret",
+        "trapentity",
+    )
     return any(any(kind in name for kind in kinds) for name in names)
 
 
 def _is_combat(e):
     if _is_skill_object(e) or _is_vehicle(e):
         return False
-    if any(_entity_flag(e, name) for name in ('IsPlayerCombatAvatar',
-           'IsRobotCombatAvatar', 'IsRobotCombatAvatarZombie', 'IsDummyCombatAvatar', 'IsATMGuardAI')):
+    if any(
+        _entity_flag(e, name)
+        for name in (
+            "IsPlayerCombatAvatar",
+            "IsRobotCombatAvatar",
+            "IsRobotCombatAvatarZombie",
+            "IsDummyCombatAvatar",
+            "IsATMGuardAI",
+        )
+    ):
         return True
     # Remote avatars lack the local-player marker in SquadFight and other modes.
-    return _entity_flag(e, 'IsCombatAvatar') and any(
-        cls.__name__.startswith('CombatAvatar') for cls in type(e).__mro__)
+    return _entity_flag(e, "IsCombatAvatar") and any(
+        cls.__name__.startswith("CombatAvatar") for cls in type(e).__mro__
+    )
 
 
 def _ai_kind(e, tn=None):
     try:
         tn = tn if tn is not None else type(e).__name__.lower()
     except Exception:
-        tn = ''
+        tn = ""
     try:
-        bot = _entity_flag(e, 'IsRobotCombatAvatar') or _entity_flag(e, 'IsRobotCombatAvatarZombie')
+        bot = _entity_flag(e, "IsRobotCombatAvatar") or _entity_flag(
+            e, "IsRobotCombatAvatarZombie"
+        )
     except Exception:
         bot = False
     try:
-        mon = _entity_flag(e, 'IsMonster')
+        mon = _entity_flag(e, "IsMonster")
     except Exception:
         mon = False
-    bot = bot or ('robot' in tn) or ('dummy' in tn)
-    mon = mon or ('monster' in tn)
-    ai = bot or mon or any(w in tn for w in ('offline', 'nowhere', 'guardai', 'npc'))
+    bot = bot or ("robot" in tn) or ("dummy" in tn)
+    mon = mon or ("monster" in tn)
+    ai = bot or mon or any(w in tn for w in ("offline", "nowhere", "guardai", "npc"))
     return bot, mon, ai
 
 
 def _is_dying(e):
     try:
-        st = getattr(e, 'combat_state', None)
+        st = getattr(e, "combat_state", None)
         if callable(st):
             st = st()
         from gshare.consts import CombatState
-        return st == getattr(CombatState, 'DYING', 2)
+
+        return st == getattr(CombatState, "DYING", 2)
     except Exception:
         return False
 
@@ -1762,7 +2335,7 @@ def _is_dying(e):
 def _alive(e):
     st = None
     try:
-        st = getattr(e, 'combat_state', None)
+        st = getattr(e, "combat_state", None)
         if callable(st):
             st = st()
     except Exception:
@@ -1770,18 +2343,23 @@ def _alive(e):
     if st is not None:
         try:
             from gshare.consts import CombatState
-            if hasattr(CombatState, 'DEAD') and hasattr(CombatState, 'GHOST'):
-                return st not in (CombatState.DEAD, CombatState.GHOST, getattr(CombatState, 'SPIRIT', 99))
-            return st in (CombatState.ALIVE, getattr(CombatState, 'DYING', 2))
+
+            if hasattr(CombatState, "DEAD") and hasattr(CombatState, "GHOST"):
+                return st not in (
+                    CombatState.DEAD,
+                    CombatState.GHOST,
+                    getattr(CombatState, "SPIRIT", 99),
+                )
+            return st in (CombatState.ALIVE, getattr(CombatState, "DYING", 2))
         except Exception:
             pass
     try:
-        v = getattr(e, 'is_alive', None)
+        v = getattr(e, "is_alive", None)
         if v is not None:
             return bool(v() if callable(v) else v)
     except Exception:
         pass
-    for n in ('IsDead', 'is_dead', 'dead'):
+    for n in ("IsDead", "is_dead", "dead"):
         try:
             v = getattr(e, n, None)
         except Exception:
@@ -1799,7 +2377,7 @@ def _alive(e):
 
 
 def _hp(e):
-    for n in ('hp', 'cur_hp', 'health', 'hp_value'):
+    for n in ("hp", "cur_hp", "health", "hp_value"):
         try:
             v = getattr(e, n, None)
         except Exception:
@@ -1816,7 +2394,7 @@ def _hp(e):
 
 
 def _max_hp(e):
-    for n in ('cur_maxhp', 'max_hp', 'hp_max', 'max_health', 'maxhp'):
+    for n in ("cur_maxhp", "max_hp", "hp_max", "max_health", "maxhp"):
         try:
             v = getattr(e, n, None)
         except Exception:
@@ -1833,7 +2411,7 @@ def _max_hp(e):
 
 
 def _armor(e):
-    for n in ('armor', 'server_armor', 'client_armor', 'cur_armor'):
+    for n in ("armor", "server_armor", "client_armor", "cur_armor"):
         try:
             v = getattr(e, n, None)
         except Exception:
@@ -1850,7 +2428,7 @@ def _armor(e):
 
 
 def _max_armor(e):
-    for n in ('maxarmor', 'max_armor', 'server_max_armor'):
+    for n in ("maxarmor", "max_armor", "server_max_armor"):
         try:
             v = getattr(e, n, None)
         except Exception:
@@ -1867,7 +2445,7 @@ def _max_armor(e):
 
 
 def _ename(e):
-    for n in ('show_name', 'player_name', 'nickname', 'name'):
+    for n in ("show_name", "player_name", "nickname", "name"):
         try:
             v = getattr(e, n, None)
         except Exception:
@@ -1881,7 +2459,7 @@ def _ename(e):
 
 
 def _weapon_case(e):
-    for n in ('GetCurWeaponCase', 'GetCurWeapon', 'weapon_case', 'cur_weapon_case'):
+    for n in ("GetCurWeaponCase", "GetCurWeapon", "weapon_case", "cur_weapon_case"):
         try:
             v = getattr(e, n, None)
         except Exception:
@@ -1900,7 +2478,7 @@ def _weapon_case(e):
 
 def _gun_name(e):
     try:
-        key = getattr(e, 'id', None)
+        key = getattr(e, "id", None)
     except Exception:
         key = None
     now = time.time()
@@ -1908,10 +2486,10 @@ def _gun_name(e):
         c = _gun_cache.get(key)
         if c is not None and now - c[0] < 0.50:
             return c[1]
-    result = ''
+    result = ""
     wc = _weapon_case(e)
     if wc is not None:
-        for n in ('equip_proto', 'body_equip_proto', 'weapon_proto', 'proto'):
+        for n in ("equip_proto", "body_equip_proto", "weapon_proto", "proto"):
             try:
                 src = getattr(wc, n, None)
             except Exception:
@@ -1919,7 +2497,7 @@ def _gun_name(e):
             if src is None:
                 continue
             try:
-                for k in ('name', 'gun_name', 'weapon_name', 'skin_name'):
+                for k in ("name", "gun_name", "weapon_name", "skin_name"):
                     v = src.get(k)
                     if v:
                         result = str(v)
@@ -1929,7 +2507,7 @@ def _gun_name(e):
             if result:
                 break
         if not result:
-            for n in ('gun_name', 'weapon_name', 'name'):
+            for n in ("gun_name", "weapon_name", "name"):
                 try:
                     v = getattr(wc, n, None)
                 except Exception:
@@ -1945,7 +2523,7 @@ def _gun_name(e):
 
 
 def _fetch_skeleton_joint(e, names):
-    m = getattr(e, 'model', None)
+    m = getattr(e, "model", None)
     if m is None:
         return None
     for n in names:
@@ -1960,7 +2538,7 @@ def _fetch_skeleton_joint(e, names):
 
 def _sample_joint_transform(e, which):
     try:
-        key = (getattr(e, 'id', None), int(which))
+        key = (getattr(e, "id", None), int(which))
     except Exception:
         key = None
     now = time.time()
@@ -2002,7 +2580,7 @@ def _screen_coord_v2(v):
 
 
 def _line_of_sight_query(e, head, dist, max_dist):
-    key = getattr(e, 'id', None)
+    key = getattr(e, "id", None)
     if key is None:
         return False
     point = _vec(head)
@@ -2019,19 +2597,25 @@ def _line_of_sight_query(e, head, dist, max_dist):
     v = False
     try:
         from gclient import cconst
+
         cam = _get_cam()
         origin = cam.GetOrigin() if cam is not None else None
         if origin is not None:
             tgt = _v3(point)
             if tgt is not None:
-                r = genv.space.RawRaycast(origin, max(1.0, dist + 2.0),
-                                          cconst.PHYSICS_SHOOT_TEST, True, to_pos=tgt)
-                if r is not None and getattr(r, 'IsHit', False):
-                    body = getattr(r, 'Body', None)
-                    owner = getattr(body, 'ownerid', None)
+                r = genv.space.RawRaycast(
+                    origin,
+                    max(1.0, dist + 2.0),
+                    cconst.PHYSICS_SHOOT_TEST,
+                    True,
+                    to_pos=tgt,
+                )
+                if r is not None and getattr(r, "IsHit", False):
+                    body = getattr(r, "Body", None)
+                    owner = getattr(body, "ownerid", None)
                     if owner is None:
-                        owner = getattr(getattr(r, 'Actor', None), 'ownerid', None)
-                    v = (owner == key)
+                        owner = getattr(getattr(r, "Actor", None), "ownerid", None)
+                    v = owner == key
     except Exception:
         v = False
     _vis_cache[cache_key] = _vis_cache[key] = (now, v)
@@ -2041,31 +2625,35 @@ def _line_of_sight_query(e, head, dist, max_dist):
 
 
 def _query_occlusion_cache(e, max_age=0.60):
-    c = _vis_cache.get(getattr(e, 'id', None))
+    c = _vis_cache.get(getattr(e, "id", None))
     if c is None or time.time() - c[0] > max_age:
         return None
     return c[1]
 
 
 def _check_faction_relation(e, local_av, local_team, team, is_bot, is_monster):
-    local_team = _team_id(local_av) or _normalize_team_id(local_team) or _team_id(getattr(genv, 'player', None))
+    local_team = (
+        _team_id(local_av)
+        or _normalize_team_id(local_team)
+        or _team_id(getattr(genv, "player", None))
+    )
     team = _team_id(e) or _normalize_team_id(team)
     # Team identity wins even in modes where friendly fire allows CanDamage.
     if local_team is not None and team is not None and local_team == team:
         return False
     try:
-        space = getattr(e, 'space', None) or getattr(genv, 'space', None)
-        gl = getattr(space, 'game_logic', None)
-        source = local_av if local_av is not None else getattr(genv, 'player', None)
+        space = getattr(e, "space", None) or getattr(genv, "space", None)
+        gl = getattr(space, "game_logic", None)
+        source = local_av if local_av is not None else getattr(genv, "player", None)
         if source is not None:
-            teammate = getattr(gl, 'IsTeammate', None)
+            teammate = getattr(gl, "IsTeammate", None)
             if callable(teammate):
                 try:
                     if teammate(source, e):
                         return False
                 except Exception:
                     pass
-            damage = getattr(gl, 'CanDamage', None)
+            damage = getattr(gl, "CanDamage", None)
             if callable(damage):
                 try:
                     result = damage(source, e)
@@ -2113,10 +2701,10 @@ def _collect_space_entities(space):
         return n
 
     # 1. Primary combat avatars direct lookup
-    add_src(getattr(space, 'combat_avatars', None))
+    add_src(getattr(space, "combat_avatars", None))
 
     # 2. Categorized entities (airborne/parachute/aircraft/vehicles/units)
-    cats = getattr(space, 'entity_category', None)
+    cats = getattr(space, "entity_category", None)
     if cats:
         try:
             keys = list(cats.keys())
@@ -2124,14 +2712,31 @@ def _collect_space_entities(space):
             keys = []
         for key in keys:
             low = str(key).lower()
-            if any(w in low for w in ('avatar', 'robot', 'monster', 'combat', 'dummy',
-                                      'guard', 'npc', 'enemy', 'unit', 'aircraft',
-                                      'parachute', 'glider', 'skydive', 'vehicle', 'player')):
+            if any(
+                w in low
+                for w in (
+                    "avatar",
+                    "robot",
+                    "monster",
+                    "combat",
+                    "dummy",
+                    "guard",
+                    "npc",
+                    "enemy",
+                    "unit",
+                    "aircraft",
+                    "parachute",
+                    "glider",
+                    "skydive",
+                    "vehicle",
+                    "player",
+                )
+            ):
                 add_src(cats.get(key))
 
     # 3. Space entities general pool
-    add_src(getattr(space, 'entities', None))
-    add_src(getattr(space, 'dummy_entities', None))
+    add_src(getattr(space, "entities", None))
+    add_src(getattr(space, "dummy_entities", None))
 
     _ent_list_cache = (space, now, values)
     return values
@@ -2139,10 +2744,10 @@ def _collect_space_entities(space):
 
 def _sample_target_motion(e, position, now):
     state = _sample_target_motion
-    space = getattr(genv, 'space', None)
-    if getattr(state, 'space', None) is not space:
+    space = getattr(genv, "space", None)
+    if getattr(state, "space", None) is not space:
         state.space, state.samples = space, {}
-    samples = getattr(state, 'samples', None)
+    samples = getattr(state, "samples", None)
     if samples is None:
         samples = state.samples = {}
     position = _vec(position)
@@ -2160,8 +2765,14 @@ def _sample_target_motion(e, position, now):
             # Discontinuous corrections/teleports must not become a lead vector.
             if _len(raw) <= 100.0:
                 alpha = 1.0 - math.exp(-elapsed / 0.04)
-                velocity = raw if previous[3] is None else tuple(
-                    previous[3][i] + alpha * (raw[i] - previous[3][i]) for i in range(3))
+                velocity = (
+                    raw
+                    if previous[3] is None
+                    else tuple(
+                        previous[3][i] + alpha * (raw[i] - previous[3][i])
+                        for i in range(3)
+                    )
+                )
         else:
             velocity = None
     else:
@@ -2175,12 +2786,16 @@ def _calc_ballistic_velocity():
     try:
         case = _current_case(_local()[0])
         sources = [case]
-        for name in ('equip_proto', 'body_equip_proto', 'weapon_proto', 'proto'):
+        for name in ("equip_proto", "body_equip_proto", "weapon_proto", "proto"):
             sources.append(getattr(case, name, None))
         for source in sources:
-            for name in ('bullet_speed', 'projectile_speed', 'muzzle_velocity'):
+            for name in ("bullet_speed", "projectile_speed", "muzzle_velocity"):
                 try:
-                    value = source.get(name) if hasattr(source, 'get') else _call_attr(source, (name,))
+                    value = (
+                        source.get(name)
+                        if hasattr(source, "get")
+                        else _call_attr(source, (name,))
+                    )
                     speed = float(value)
                     if math.isfinite(speed) and speed > 0.0:
                         return speed
@@ -2203,9 +2818,14 @@ def _calc_tracking_ratio(scale, dt, theta):
 def _estimate_lead_position(e, point, origin, cfg, dt, cur_dir=None, tracking=True):
     if not _flag(cfg, F_TRACK_LEAD):
         return point
-    sample = getattr(_sample_target_motion, 'samples', {}).get(id(e))
+    sample = getattr(_sample_target_motion, "samples", {}).get(id(e))
     now = time.monotonic()
-    if sample is None or sample[0] is not e or getattr(_sample_target_motion, 'space', None) is not getattr(genv, 'space', None):
+    if (
+        sample is None
+        or sample[0] is not e
+        or getattr(_sample_target_motion, "space", None)
+        is not getattr(genv, "space", None)
+    ):
         return point
     age = now - sample[2]
     if age < 0.0 or age > 0.25 or sample[3] is None:
@@ -2218,7 +2838,11 @@ def _estimate_lead_position(e, point, origin, cfg, dt, cur_dir=None, tracking=Tr
     if cur_dir is not None:
         direction = _norm(_sub(point, origin))
         theta = math.acos(max(-1.0, min(1.0, _dot(_norm(cur_dir), direction))))
-    fraction = _calc_tracking_ratio(float(cfg[IDX_TRACK_SMOOTH]), step, theta) if tracking else 1.0
+    fraction = (
+        _calc_tracking_ratio(float(cfg[IDX_TRACK_SMOOTH]), step, theta)
+        if tracking
+        else 1.0
+    )
     # Match the camera's smoothing lag; bound it so low FPS does not overlead.
     lead = age + min(0.25, step * (1.0 - fraction) / fraction)
     speed = _calc_ballistic_velocity()
@@ -2233,10 +2857,10 @@ def _estimate_lead_position(e, point, origin, cfg, dt, cur_dir=None, tracking=Tr
             if abs(b) > 1e-6:
                 roots.append(-c / b)
         else:
-            discriminant = b*b - 4.0*a*c
+            discriminant = b * b - 4.0 * a * c
             if discriminant >= 0.0:
                 root = math.sqrt(discriminant)
-                roots.extend(((-b-root)/(2.0*a), (-b+root)/(2.0*a)))
+                roots.extend(((-b - root) / (2.0 * a), (-b + root) / (2.0 * a)))
         future = [t for t in roots if math.isfinite(t) and t >= 0.0]
         if future:
             lead += min(1.0, min(future))
@@ -2264,7 +2888,7 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
             return True
         return _dot(_sub(vp, origin), cam_fwd) > -0.10
 
-    space = getattr(genv, 'space', None)
+    space = getattr(genv, "space", None)
     if space is None:
         return cam, origin, []
     local_av, local_id, local_team, _ = _local()
@@ -2276,7 +2900,7 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
         try:
             if e is local_av:
                 continue
-            eid = getattr(e, 'id', None)
+            eid = getattr(e, "id", None)
             if eid is None or (local_id is not None and eid == local_id):
                 continue
             tn = type(e).__name__.lower()
@@ -2286,11 +2910,11 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
             if not _alive(e):
                 continue
             is_dying = _is_dying(e)
-            pos_raw = _call_attr(e, ('position', 'pos', 'GetPosition'))
+            pos_raw = _call_attr(e, ("position", "pos", "GetPosition"))
             if pos_raw is None:
-                m = getattr(e, 'model', None)
+                m = getattr(e, "model", None)
                 if m is not None:
-                    pos_raw = _call_attr(m, ('Position', 'position', 'GetPosition'))
+                    pos_raw = _call_attr(m, ("Position", "position", "GetPosition"))
             feet = _vec(pos_raw)
             if feet is not None:
                 _sample_target_motion(e, feet, time.monotonic())
@@ -2323,7 +2947,11 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
                 tb = time.time()
                 for bi in range(16):
                     bp = _sample_joint_transform(e, bi)
-                    p2 = _matrix_world_to_screen(bp) if (bp is not None and _front(bp)) else None
+                    p2 = (
+                        _matrix_world_to_screen(bp)
+                        if (bp is not None and _front(bp))
+                        else None
+                    )
                     if p2 is not None:
                         bones_2d.extend(p2)
                     else:
@@ -2332,12 +2960,29 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
             else:
                 bones_2d = [-1.0] * 32
             team = _team_id(e)
-            is_team = not _check_faction_relation(e, local_av, local_team, team, is_bot, is_monster)
+            is_team = not _check_faction_relation(
+                e, local_av, local_team, team, is_bot, is_monster
+            )
             tb = time.time()
-            gun = _gun_name(e) if want_gun else ''
+            gun = _gun_name(e) if want_gun else ""
             t_bone += time.time() - tb
-            out.append((dist, e, eid, ht, feet, ph, pf, bones_2d, (-1.0, -1.0),
-                        gun, team, is_team, is_dying))
+            out.append(
+                (
+                    dist,
+                    e,
+                    eid,
+                    ht,
+                    feet,
+                    ph,
+                    pf,
+                    bones_2d,
+                    (-1.0, -1.0),
+                    gun,
+                    team,
+                    is_team,
+                    is_dying,
+                )
+            )
         except Exception:
             pass
     out.sort(key=lambda x: x[0])
@@ -2345,15 +2990,17 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
     if total > 0.05 and t0 - _g_log_t >= 1.0:
         _g_log_t = t0
         _g_slow = total
-        _sys_log('gather slow total=%.3f list=%.3f ents=%d bone=%.3f found=%d' % (
-            total, t_list - t0, len(ents), t_bone, len(out)))
+        _sys_log(
+            "gather slow total=%.3f list=%.3f ents=%d bone=%.3f found=%d"
+            % (total, t_list - t0, len(ents), t_bone, len(out))
+        )
     return cam, origin, out[:MAX_ENTITIES]
 
 
 def _mui_keys(vk):
     if MUI is None:
         return None
-    for fn_name in ('GetKeyState', 'IsKeyDown', 'IsKeyPressed', 'GetKeyDown', 'GetKey'):
+    for fn_name in ("GetKeyState", "IsKeyDown", "IsKeyPressed", "GetKeyDown", "GetKey"):
         try:
             fn = getattr(MUI, fn_name, None)
         except Exception:
@@ -2397,6 +3044,7 @@ def _poll_input_keystate(vk):
     vk = int(vk) & 0xFF
     try:
         import ctypes
+
         if ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000:
             return True
         if ctypes.windll.user32.GetKeyState(vk) & 0x8000:
@@ -2410,17 +3058,19 @@ def _key_diag(vk):
     vk = int(vk) & 0xFF
     parts = []
     try:
-        parts.append('mui=%r' % (_mui_keys(vk),))
+        parts.append("mui=%r" % (_mui_keys(vk),))
     except Exception as ex:
-        parts.append('mui=err %r' % (ex,))
+        parts.append("mui=err %r" % (ex,))
     try:
         import ctypes
-        parts.append('async=0x%04X' % (ctypes.windll.user32.GetAsyncKeyState(vk) & 0xFFFF))
-        parts.append('sync=0x%04X' % (ctypes.windll.user32.GetKeyState(vk) & 0xFFFF))
-    except Exception as ex:
-        parts.append('win=err %r' % (ex,))
-    return ' '.join(parts)
 
+        parts.append(
+            "async=0x%04X" % (ctypes.windll.user32.GetAsyncKeyState(vk) & 0xFFFF)
+        )
+        parts.append("sync=0x%04X" % (ctypes.windll.user32.GetKeyState(vk) & 0xFFFF))
+    except Exception as ex:
+        parts.append("win=err %r" % (ex,))
+    return " ".join(parts)
 
 
 _MOUSE_INPUT = None
@@ -2431,6 +3081,7 @@ def _mouse(down):
     try:
         import ctypes
         from ctypes import wintypes
+
         code = 0x0002 if down else 0x0004
         ctypes.windll.user32.mouse_event(code, 0, 0, 0, 0)
     except Exception:
@@ -2438,17 +3089,24 @@ def _mouse(down):
     try:
         import ctypes
         from ctypes import wintypes
+
         if _MOUSE_INPUT is None:
+
             class MOUSEINPUT(ctypes.Structure):
-                _fields_ = [('dx', wintypes.LONG), ('dy', wintypes.LONG),
-                            ('mouseData', wintypes.DWORD), ('dwFlags', wintypes.DWORD),
-                            ('time', wintypes.DWORD), ('dwExtraInfo', ctypes.POINTER(wintypes.ULONG))]
+                _fields_ = [
+                    ("dx", wintypes.LONG),
+                    ("dy", wintypes.LONG),
+                    ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ctypes.POINTER(wintypes.ULONG)),
+                ]
 
             class _INPUT_UNION(ctypes.Union):
-                _fields_ = [('mi', MOUSEINPUT)]
+                _fields_ = [("mi", MOUSEINPUT)]
 
             class INPUT(ctypes.Structure):
-                _fields_ = [('type', wintypes.DWORD), ('u', _INPUT_UNION)]
+                _fields_ = [("type", wintypes.DWORD), ("u", _INPUT_UNION)]
 
             _MOUSE_INPUT = INPUT
         inp = _MOUSE_INPUT()
@@ -2461,10 +3119,20 @@ def _mouse(down):
 
 
 def _trigger_primary_input(down):
-    av = getattr(genv, 'avatar', None)
-    pl = getattr(genv, 'player', None)
-    names = (('StartFire', 'StartShoot', 'OnFire', 'Fire', 'SetFire', 'PressFire') if down else
-             ('StopFire', 'StopShoot', 'OffFire', 'ReleaseFire', 'SetFireOff', 'ReleaseFireButton'))
+    av = getattr(genv, "avatar", None)
+    pl = getattr(genv, "player", None)
+    names = (
+        ("StartFire", "StartShoot", "OnFire", "Fire", "SetFire", "PressFire")
+        if down
+        else (
+            "StopFire",
+            "StopShoot",
+            "OffFire",
+            "ReleaseFire",
+            "SetFireOff",
+            "ReleaseFireButton",
+        )
+    )
     for obj in (av, pl):
         if obj is None:
             continue
@@ -2495,7 +3163,7 @@ def _cam_dir(cam):
 def _placer_dir(placer):
     if placer is None:
         return None
-    for obj in (getattr(placer, 'placer', None), placer):
+    for obj in (getattr(placer, "placer", None), placer):
         try:
             if obj is None:
                 continue
@@ -2518,16 +3186,34 @@ def _target_joint_indices(cfg, legacy_bone=0, force_head=False):
         return (0,)
     options = _options(cfg)
     if options & OPT_TRACK_JOINTS_SET:
-        bones = tuple(index for index, flag in ((0, OPT_TRACK_HEAD), (1, OPT_TRACK_NECK), (2, OPT_TRACK_BODY))
-                      if options & flag)
+        bones = tuple(
+            index
+            for index, flag in (
+                (0, OPT_TRACK_HEAD),
+                (1, OPT_TRACK_NECK),
+                (2, OPT_TRACK_BODY),
+            )
+            if options & flag
+        )
         return bones or (0,)
     if _flag(cfg, F_TRACK_MULTIPOINT) or legacy_bone == 4:
         return (0, 1, 2)
     return (legacy_bone,) if legacy_bone in (0, 1, 2, 3) else (0,)
 
 
-def _pick(items, origin, cam_dir, fov, max_dist, cfg, bone, check_team, check_visible,
-          force_head=False, preferred_eid=None):
+def _pick(
+    items,
+    origin,
+    cam_dir,
+    fov,
+    max_dist,
+    cfg,
+    bone,
+    check_team,
+    check_visible,
+    force_head=False,
+    preferred_eid=None,
+):
     try:
         fov = float(fov)
         max_dist = float(max_dist)
@@ -2567,7 +3253,11 @@ def _pick(items, origin, cam_dir, fov, max_dist, cfg, bone, check_team, check_vi
             dot = max(-1.0, min(1.0, _dot(_norm(cam_dir), _norm(td))))
             if dot < best_dot:
                 continue
-            if check_visible and vis_only and not _line_of_sight_query(e, tt, distance, max_dist):
+            if (
+                check_visible
+                and vis_only
+                and not _line_of_sight_query(e, tt, distance, max_dist)
+            ):
                 continue
             point = (tt, td, distance, dot)
             break
@@ -2579,7 +3269,13 @@ def _pick(items, origin, cam_dir, fov, max_dist, cfg, bone, check_team, check_vi
         if preferred_eid is not None and str(eid) == str(preferred_eid):
             score -= 0.06
         # Switch out of allies/knocked targets before applying retention preference.
-        rank = (bool(is_team) if check_team else False, bool(is_dying), score, distance, str(eid))
+        rank = (
+            bool(is_team) if check_team else False,
+            bool(is_dying),
+            score,
+            distance,
+            str(eid),
+        )
         if best_rank is None or rank < best_rank:
             best_rank = rank
             best = (e, tt, td, dist, dot)
@@ -2589,8 +3285,19 @@ def _pick(items, origin, cam_dir, fov, max_dist, cfg, bone, check_team, check_vi
 def _pick_eid(items, origin, cam_dir, eid, max_dist, cfg, bone, check_team):
     # Retention must honor the same FOV, visibility, team and knock filters as acquisition.
     candidates = [item for item in items if str(item[2]) == str(eid)]
-    return _pick(candidates, origin, cam_dir, float(cfg[IDX_TRACK_FOV]), max_dist, cfg,
-                 bone, check_team, True, False, eid)
+    return _pick(
+        candidates,
+        origin,
+        cam_dir,
+        float(cfg[IDX_TRACK_FOV]),
+        max_dist,
+        cfg,
+        bone,
+        check_team,
+        True,
+        False,
+        eid,
+    )
 
 
 def _lerp(a, b, t):
@@ -2621,7 +3328,9 @@ def _micro_jitter(dt):
     _jit_t += step
     amp = 0.0016
     yaw = math.sin(_jit_t * 11.7) * amp + math.sin(_jit_t * 29.3 + 1.9) * amp * 0.35
-    pitch = math.sin(_jit_t * 9.3 + 0.7) * amp + math.sin(_jit_t * 23.1 + 2.4) * amp * 0.30
+    pitch = (
+        math.sin(_jit_t * 9.3 + 0.7) * amp + math.sin(_jit_t * 23.1 + 2.4) * amp * 0.30
+    )
     return yaw, pitch
 
 
@@ -2629,6 +3338,7 @@ def _turn(cam_dir, td, scale, dt=0.0166667):
     try:
         from MType import Vector3
         from gshare import formula
+
         d3 = _norm(td)
         target_dir = Vector3(d3[0], d3[1], d3[2])
         cos_t = max(-1.0, min(1.0, cam_dir.dot(target_dir)))
@@ -2648,7 +3358,7 @@ def _turn(cam_dir, td, scale, dt=0.0166667):
         dp = formula.RadianDifferenceWithDir(cam_dir.pitch, new_dir.pitch)
         jy, jp = _micro_jitter(dt)
         placer = _get_placer()
-        if placer is None or not hasattr(placer, 'TurnView'):
+        if placer is None or not hasattr(placer, "TurnView"):
             return False
         placer.TurnView(-dy * frac + jy, -dp * frac + jp)
         return True
@@ -2660,19 +3370,23 @@ def _turn(cam_dir, td, scale, dt=0.0166667):
 def _slerp_dir(a, b, t):
     dot = max(-1.0, min(1.0, _dot(a, b)))
     if dot > 0.9995:
-        return _norm((a[0] + (b[0] - a[0]) * t,
-                      a[1] + (b[1] - a[1]) * t,
-                      a[2] + (b[2] - a[2]) * t))
+        return _norm(
+            (
+                a[0] + (b[0] - a[0]) * t,
+                a[1] + (b[1] - a[1]) * t,
+                a[2] + (b[2] - a[2]) * t,
+            )
+        )
     theta = math.acos(dot)
     s = math.sin(theta)
     wa = math.sin((1.0 - t) * theta) / s
     wb = math.sin(t * theta) / s
-    return _norm((a[0] * wa + b[0] * wb,
-                  a[1] * wa + b[1] * wb,
-                  a[2] * wa + b[2] * wb))
+    return _norm((a[0] * wa + b[0] * wb, a[1] * wa + b[1] * wb, a[2] * wa + b[2] * wb))
 
 
-def _begin_path(start_dir, target_dir, duration, curve, kind, target_e=None, fire=False):
+def _begin_path(
+    start_dir, target_dir, duration, curve, kind, target_e=None, fire=False
+):
     global _path
     start, end = _norm(start_dir), _norm(target_dir)
     dot = max(-1.0, min(1.0, _dot(start, end)))
@@ -2690,27 +3404,45 @@ def _begin_path(start_dir, target_dir, duration, curve, kind, target_e=None, fir
         offset = bend * math.sin(math.pi * u)
         nodes.append(_norm(tuple(direction[i] + axis[i] * offset for i in range(3))))
     nodes[0], nodes[-1] = start, end
-    _path = {'start': start, 'end': end, 'nodes': nodes, 't': 0.0,
-             'dur': max(0.03, float(duration)), 'kind': kind, 'target': target_e,
-             'space': getattr(genv, 'space', None), 'last': time.monotonic(),
-             'fire': bool(fire), 'fired': False}
+    _path = {
+        "start": start,
+        "end": end,
+        "nodes": nodes,
+        "t": 0.0,
+        "dur": max(0.03, float(duration)),
+        "kind": kind,
+        "target": target_e,
+        "space": getattr(genv, "space", None),
+        "last": time.monotonic(),
+        "fire": bool(fire),
+        "fired": False,
+    }
     return True
 
 
 def _path_sample(path, u):
-    nodes = path['nodes']
+    nodes = path["nodes"]
     u = max(0.0, min(1.0, u))
     if u >= 1.0:
         return nodes[-1]
     segment = u * (len(nodes) - 1)
     index = min(len(nodes) - 2, int(segment))
     t = segment - index
-    p0, p1 = nodes[max(0, index-1)], nodes[index]
-    p2, p3 = nodes[index+1], nodes[min(len(nodes)-1, index+2)]
+    p0, p1 = nodes[max(0, index - 1)], nodes[index]
+    p2, p3 = nodes[index + 1], nodes[min(len(nodes) - 1, index + 2)]
     # Catmull-Rom joins node tangents without stopping at every intermediate point.
-    return _norm(tuple(0.5 * (2*p1[i] + (-p0[i]+p2[i])*t +
-        (2*p0[i]-5*p1[i]+4*p2[i]-p3[i])*t*t +
-        (-p0[i]+3*p1[i]-3*p2[i]+p3[i])*t*t*t) for i in range(3)))
+    return _norm(
+        tuple(
+            0.5
+            * (
+                2 * p1[i]
+                + (-p0[i] + p2[i]) * t
+                + (2 * p0[i] - 5 * p1[i] + 4 * p2[i] - p3[i]) * t * t
+                + (-p0[i] + 3 * p1[i] - 3 * p2[i] + p3[i]) * t * t * t
+            )
+            for i in range(3)
+        )
+    )
 
 
 def _path_advance(dt):
@@ -2718,12 +3450,12 @@ def _path_advance(dt):
     path = _path
     if path is None:
         return None, True, None
-    path['t'] = min(path['dur'], path['t'] + max(0.0, float(dt)))
-    u = path['t'] / path['dur']
+    path["t"] = min(path["dur"], path["t"] + max(0.0, float(dt)))
+    u = path["t"] / path["dur"]
     if u >= 1.0:
         _path = None
-        return path['end'], True, path
-    return _path_sample(path, u*u*(3.0-2.0*u)), False, path
+        return path["end"], True, path
+    return _path_sample(path, u * u * (3.0 - 2.0 * u)), False, path
 
 
 def _filter_view_direction(entity, current, target, cfg, dt):
@@ -2737,25 +3469,31 @@ def _filter_view_direction(entity, current, target, cfg, dt):
     if not math.isfinite(smooth) or not 0.01 <= smooth <= 1.0:
         smooth = 0.5
     path = _path
-    reset = (path is None or path['target'] is not entity or
-             path['space'] is not getattr(genv, 'space', None) or
-             now-path['last'] > 0.25 or dt > 0.15)
+    reset = (
+        path is None
+        or path["target"] is not entity
+        or path["space"] is not getattr(genv, "space", None)
+        or now - path["last"] > 0.25
+        or dt > 0.15
+    )
     if not reset:
         # Large direction changes need a fresh path from the camera's current heading.
-        reset = _dot(path['end'], target) < math.cos(math.radians(12.0))
+        reset = _dot(path["end"], target) < math.cos(math.radians(12.0))
     if reset:
-        duration = 0.04 + 0.20*smooth
-        if not _begin_path(current, target, duration, 0.008*smooth, 'human', entity):
+        duration = 0.04 + 0.20 * smooth
+        if not _begin_path(current, target, duration, 0.008 * smooth, "human", entity):
             return target
         path = _path
     else:
-        delta = _sub(target, path['end'])
-        count = len(path['nodes'])
-        path['nodes'] = [_norm(tuple(node[j] + delta[j]*i/(count-1) for j in range(3)))
-                         for i, node in enumerate(path['nodes'])]
-        path['nodes'][-1] = target
-        path['end'] = target
-    path['last'] = now
+        delta = _sub(target, path["end"])
+        count = len(path["nodes"])
+        path["nodes"] = [
+            _norm(tuple(node[j] + delta[j] * i / (count - 1) for j in range(3)))
+            for i, node in enumerate(path["nodes"])
+        ]
+        path["nodes"][-1] = target
+        path["end"] = target
+    path["last"] = now
     direction, done, completed = _path_advance(max(0.0, min(0.05, dt)))
     if done:
         # Completed paths track the live endpoint; do not restart on every moving frame.
@@ -2767,6 +3505,7 @@ def _apply_placer_delta(cam_dir, node_dir, dt=0.0166667, jitter_scale=0.6):
     try:
         from MType import Vector3
         from gshare import formula
+
         d3 = _norm(node_dir)
         target_dir = Vector3(d3[0], d3[1], d3[2])
         cos_t = max(-1.0, min(1.0, cam_dir.dot(target_dir)))
@@ -2779,7 +3518,7 @@ def _apply_placer_delta(cam_dir, node_dir, dt=0.0166667, jitter_scale=0.6):
         dp = formula.RadianDifferenceWithDir(cam_dir.pitch, new_dir.pitch)
         jy, jp = _micro_jitter(dt)
         placer = _get_placer()
-        if placer is None or not hasattr(placer, 'TurnView'):
+        if placer is None or not hasattr(placer, "TurnView"):
             return False
         placer.TurnView(-dy + jy * jitter_scale, -dp + jp * jitter_scale)
         return True
@@ -2839,6 +3578,7 @@ def _apply_view_transform(placer, cur_dir, target_dir, scale, dt=0.0166667):
     global _track_fallback_n
     try:
         from MType import Vector3
+
         tgt = _vec(target_dir)
         if tgt is None:
             return False
@@ -2857,7 +3597,7 @@ def _apply_view_transform(placer, cur_dir, target_dir, scale, dt=0.0166667):
             return False
         frac = _calc_tracking_ratio(scale, dt, theta)
         jy, jp = 0.0, 0.0
-        if placer is None or not hasattr(placer, 'TurnView'):
+        if placer is None or not hasattr(placer, "TurnView"):
             return False
         if not _track_sign_ready:
             _calibrate_turn(placer)
@@ -2877,22 +3617,24 @@ def _apply_view_transform(placer, cur_dir, target_dir, scale, dt=0.0166667):
         moved = math.degrees(math.acos(max(-1.0, min(1.0, _dot(before, after)))))
         if moved < 0.0008:
             _track_fallback_n += 1
-            rot = getattr(placer, 'Rotate', None)
+            rot = getattr(placer, "Rotate", None)
             if callable(rot):
                 try:
                     rot(turn_y, turn_p)
                 except Exception:
                     pass
                 after = _vec(_placer_dir(placer)) or base
-                moved = math.degrees(math.acos(max(-1.0, min(1.0, _dot(before, after)))))
+                moved = math.degrees(
+                    math.acos(max(-1.0, min(1.0, _dot(before, after))))
+                )
             if moved < 0.0008:
                 step_dir = _slerp_dir(base, tgt, max(0.02, min(0.90, frac)))
-                inner = getattr(placer, 'placer', None) or placer
+                inner = getattr(placer, "placer", None) or placer
                 try:
                     inner.Direction = Vector3(step_dir[0], step_dir[1], step_dir[2])
                 except Exception:
                     return False
-                tgt_obj = getattr(placer, 'target', None)
+                tgt_obj = getattr(placer, "target", None)
                 if tgt_obj is not None:
                     try:
                         tgt_obj.SetPitchAndYaw(0, inner.Direction.yaw)
@@ -2908,11 +3650,19 @@ def _damp_impulse_call(placer, original, args, kwargs):
     saved = []
     try:
         # Magnitudes consumed by FpsPlacer impulse FSM.
-        for name in ('RecoilYawRange', 'RecoilPitchRange', 'RecoilDownYawRange',
-                     'RecoilDownPitchRange', 'RecoilDownCyclePct', 'forcePersistRecoilRecover'):
+        for name in (
+            "RecoilYawRange",
+            "RecoilPitchRange",
+            "RecoilDownYawRange",
+            "RecoilDownPitchRange",
+            "RecoilDownCyclePct",
+            "forcePersistRecoilRecover",
+        ):
             if hasattr(placer, name):
                 value = getattr(placer, name)
-                setattr(placer, name, False if name == 'forcePersistRecoilRecover' else 0.0)
+                setattr(
+                    placer, name, False if name == "forcePersistRecoilRecover" else 0.0
+                )
                 saved.append((name, value))
         return original(*args, **kwargs)
     finally:
@@ -2943,17 +3693,31 @@ def _restore_impulse_state():
 # ---------------------------------------------------------------------------
 _wc_damp_hooks = None  # (cls, [(name, wrapper, had_class_attr, original_attr), ...])
 
-_IMPULSE_FIELD_KEYS = ('yaw', 'pitch', 'range', 'shake', 'roll', 'power',
-                     'amount', 'strength', 'magnitude', 'intensity', 'force')
+_IMPULSE_FIELD_KEYS = (
+    "yaw",
+    "pitch",
+    "range",
+    "shake",
+    "roll",
+    "power",
+    "amount",
+    "strength",
+    "magnitude",
+    "intensity",
+    "force",
+)
 # Per-type cache so each recoil-data class pays introspection cost ONCE.
 _impulse_field_cache = {}
+
 
 def _suppress_impulse_metric(result):
     if result is None:
         return result
     t = type(result)
-    if t is float: return 0.0
-    if t is int:   return 0
+    if t is float:
+        return 0.0
+    if t is int:
+        return 0
     if t is tuple:
         # Hot path: pattern/random data is almost always a 2-tuple of floats.
         return (0.0,) * len(result)
@@ -2964,16 +3728,22 @@ def _suppress_impulse_metric(result):
     if names is None:
         try:
             vd = vars(result)
-            names = tuple(n for n in vd
-                          if not n.startswith('_') and any(k in n.lower() for k in _IMPULSE_FIELD_KEYS))
+            names = tuple(
+                n
+                for n in vd
+                if not n.startswith("_")
+                and any(k in n.lower() for k in _IMPULSE_FIELD_KEYS)
+            )
         except Exception:
             names = ()
         _impulse_field_cache[t] = names
     for n in names:
         try:
             v = getattr(result, n, None)
-            if type(v) is float: setattr(result, n, 0.0)
-            elif type(v) is int: setattr(result, n, 0)
+            if type(v) is float:
+                setattr(result, n, 0.0)
+            elif type(v) is int:
+                setattr(result, n, 0)
         except Exception:
             pass
     return result
@@ -2993,8 +3763,10 @@ def _sync_weapon_case_damping(cfg, in_match):
                     if had_attr:
                         setattr(cls, name, original)
                     else:
-                        try: delattr(cls, name)
-                        except Exception: pass
+                        try:
+                            delattr(cls, name)
+                        except Exception:
+                            pass
             _wc_damp_hooks = None
         return
 
@@ -3005,25 +3777,30 @@ def _sync_weapon_case_damping(cfg, in_match):
         import gclient.gameplay.logic_base.equips.weapon_case as wc_mod
     except Exception:
         return
-    cls = getattr(wc_mod, 'WeaponCase', None)
+    cls = getattr(wc_mod, "WeaponCase", None)
     if cls is None:
         return
-    targets = ('GetRealRecoilData',
-               'GetRealRecoilRandomData',
-               'GetRealRollShakeInfo',
-               'GetRealPersistRecoilDownTimeMax')
+    targets = (
+        "GetRealRecoilData",
+        "GetRealRecoilRandomData",
+        "GetRealRollShakeInfo",
+        "GetRealPersistRecoilDownTimeMax",
+    )
     hooks = []
     for name in targets:
         original = getattr(cls, name, None)
         if not callable(original):
             continue
         had_attr = name in cls.__dict__
+
         def make_wrap(orig, lbl):
             def wrapper(self, *args, **kwargs):
                 result = orig(self, *args, **kwargs)
                 return _suppress_impulse_metric(result)
+
             wrapper._m_recoil_orig = orig
             return wrapper
+
         wrapper = make_wrap(original, name)
         try:
             setattr(cls, name, wrapper)
@@ -3031,7 +3808,10 @@ def _sync_weapon_case_damping(cfg, in_match):
         except Exception:
             continue
     _wc_damp_hooks = (cls, hooks)
-    _sys_log('[recoil] weapon_case hooks installed=%d targets=%d' % (len(hooks), len(targets)))
+    _sys_log(
+        "[recoil] weapon_case hooks installed=%d targets=%d"
+        % (len(hooks), len(targets))
+    )
 
 
 def _sync_impulse_damping(cfg, in_match):
@@ -3043,7 +3823,7 @@ def _sync_impulse_damping(cfg, in_match):
         _restore_impulse_state()
     if placer is None:
         return
-    methods = ('RecoilUp', 'RecoilFall', 'RecoilDown')
+    methods = ("RecoilUp", "RecoilFall", "RecoilDown")
     if not all(callable(getattr(placer, name, None)) for name in methods):
         return
     hooks = []
@@ -3051,32 +3831,43 @@ def _sync_impulse_damping(cfg, in_match):
     try:
         for name in methods:
             current = getattr(placer, name)
-            original = getattr(current, '_m_damp_orig', current)
-            local = getattr(placer, '__dict__', {})
-            restore = getattr(current, '_m_damp_rest', (name in local, local.get(name)))
+            original = getattr(current, "_m_damp_orig", current)
+            local = getattr(placer, "__dict__", {})
+            restore = getattr(current, "_m_damp_rest", (name in local, local.get(name)))
+
             def wrapper(*args, _original=original, **kwargs):
                 return _damp_impulse_call(placer, _original, args, kwargs)
+
             wrapper._m_damp_orig = original
             wrapper._m_damp_rest = restore
             setattr(placer, name, wrapper)
             hooks.append((name, wrapper, restore[0], restore[1]))
     except Exception:
         _restore_impulse_state()
-        _sys_log('[sys:impulse] filter unavailable: ' + traceback.format_exc())
+        _sys_log("[sys:impulse] filter unavailable: " + traceback.format_exc())
 
 
 def _query_corrected_ray(worker, native):
     cfg = _read_cfg()
-    if (not _flag(cfg, F_TRACK_VIEW) or not (_options(cfg) & OPT_RAY_REDIRECT) or
-            _flag(cfg, F_MENU_OPEN) or bool(getattr(genv, 'is_in_hall', True)) or
-            getattr(worker, 'caster', None) is not getattr(genv, 'player', None)):
+    if (
+        not _flag(cfg, F_TRACK_VIEW)
+        or not (_options(cfg) & OPT_RAY_REDIRECT)
+        or _flag(cfg, F_MENU_OPEN)
+        or bool(getattr(genv, "is_in_hall", True))
+        or getattr(worker, "caster", None) is not getattr(genv, "player", None)
+    ):
         return native
     cached = _ray_target
     if cached is None or not _track_busy:
         return native
     entity, point, stamp, space = cached
     age = time.time() - stamp
-    if space is not getattr(genv, 'space', None) or age < 0 or age > 0.10 or not _alive(entity):
+    if (
+        space is not getattr(genv, "space", None)
+        or age < 0
+        or age > 0.10
+        or not _alive(entity)
+    ):
         return native
     cam = _get_cam()
     origin = _vec(cam.GetOrigin()) if cam is not None else None
@@ -3084,42 +3875,56 @@ def _query_corrected_ray(worker, native):
         return native
     delta = _sub(point, origin)
     distance = _len(delta)
-    if not math.isfinite(distance) or distance < 0.1 or distance > float(cfg[IDX_TRACK_MAX_DIST]):
+    if (
+        not math.isfinite(distance)
+        or distance < 0.1
+        or distance > float(cfg[IDX_TRACK_MAX_DIST])
+    ):
         return native
     direction = _norm(delta)
     forward = _cam_dir(cam)
-    if forward is None or _dot(_norm(forward), direction) < math.cos(math.radians(float(cfg[IDX_TRACK_FOV]) * .5)):
+    if forward is None or _dot(_norm(forward), direction) < math.cos(
+        math.radians(float(cfg[IDX_TRACK_FOV]) * 0.5)
+    ):
         return native
     from MType import Vector3
+
     return Vector3(*direction)
 
 
 def _sync_ray_interceptor(cfg, in_match):
     global _ray_hook, _ray_target
-    enabled = in_match and _flag(cfg, F_TRACK_VIEW) and bool(_options(cfg) & OPT_RAY_REDIRECT)
+    enabled = (
+        in_match and _flag(cfg, F_TRACK_VIEW) and bool(_options(cfg) & OPT_RAY_REDIRECT)
+    )
     if not enabled:
         _ray_target = None
         if _ray_hook is not None:
             cls, wrapper, original = _ray_hook
-            if getattr(cls, 'GetShootDir', None) is wrapper:
+            if getattr(cls, "GetShootDir", None) is wrapper:
                 cls.GetShootDir = original
             _ray_hook = None
         return
-    module = sys.modules.get('gclient.gameplay.logic_base.spell.spell_core.gun_spell')
-    cls = getattr(module, 'SpellWorker', None)
-    current = getattr(cls, 'GetShootDir', None)
+    module = sys.modules.get("gclient.gameplay.logic_base.spell.spell_core.gun_spell")
+    cls = getattr(module, "SpellWorker", None)
+    current = getattr(cls, "GetShootDir", None)
     if _ray_hook is not None and current is _ray_hook[1]:
         return
     if _ray_hook is not None:
         old_cls, old_wrapper, old_original = _ray_hook
-        if getattr(old_cls, 'GetShootDir', None) is old_wrapper:
+        if getattr(old_cls, "GetShootDir", None) is old_wrapper:
             old_cls.GetShootDir = old_original
         _ray_hook = None
-    original = getattr(current, '_m_ray_orig', current)
-    code = getattr(original, '__code__', None)
-    if (code is None or code.co_argcount != 2 or code.co_varnames[:2] != ('self', 'shoot_pos') or
-            'GetRayDirectionFromScreenPoint' not in code.co_names):
+    original = getattr(current, "_m_ray_orig", current)
+    code = getattr(original, "__code__", None)
+    if (
+        code is None
+        or code.co_argcount != 2
+        or code.co_varnames[:2] != ("self", "shoot_pos")
+        or "GetRayDirectionFromScreenPoint" not in code.co_names
+    ):
         return
+
     def wrapper(worker, shoot_pos):
         # Keep native scatter/heat bookkeeping before selecting this shot's direction.
         native = original(worker, shoot_pos)
@@ -3127,6 +3932,7 @@ def _sync_ray_interceptor(cfg, in_match):
             return _query_corrected_ray(worker, native)
         except Exception:
             return native
+
     wrapper._m_ray_orig = original
     cls.GetShootDir = wrapper
     _ray_hook = (cls, wrapper, original)
@@ -3154,8 +3960,15 @@ def _update_cam_trajectory(cfg, items, cam, origin, menu_open, dt=0.0166667):
         _track_latched = False
         track_on = held
     if track_down != _track_prev:
-        _sys_log('[sys:track] key %d %s held=%d %s' % (
-            track_key, 'down' if track_down else 'up', 1 if held else 0, _key_diag(track_key)))
+        _sys_log(
+            "[sys:track] key %d %s held=%d %s"
+            % (
+                track_key,
+                "down" if track_down else "up",
+                1 if held else 0,
+                _key_diag(track_key),
+            )
+        )
     _track_prev = track_down
     if menu_open:
         track_on = False
@@ -3176,16 +3989,30 @@ def _update_cam_trajectory(cfg, items, cam, origin, menu_open, dt=0.0166667):
         return
 
     if track_on:
-        if not redirect and (placer is None or not hasattr(placer, 'TurnView')):
+        if not redirect and (placer is None or not hasattr(placer, "TurnView")):
             if now - _track_diag_t >= 1.0:
                 _track_diag_t = now
-                _sys_log('[cam:track] no TurnView placer=%s turn=%s' %
-                     (type(placer).__name__, hasattr(placer, 'TurnView')))
+                _sys_log(
+                    "[cam:track] no TurnView placer=%s turn=%s"
+                    % (type(placer).__name__, hasattr(placer, "TurnView"))
+                )
             return
         bone = int(cfg[IDX_TRACK_JOINT])
         max_dist = float(cfg[IDX_TRACK_MAX_DIST])
         preferred = _track_eid if now - _track_eid_t < 0.60 else None
-        best = _pick(items, origin, cur, float(cfg[IDX_TRACK_FOV]), max_dist, cfg, bone, True, True, False, preferred)
+        best = _pick(
+            items,
+            origin,
+            cur,
+            float(cfg[IDX_TRACK_FOV]),
+            max_dist,
+            cfg,
+            bone,
+            True,
+            True,
+            False,
+            preferred,
+        )
         if best is None and _track_eid is not None and now - _track_eid_t < 0.60:
             best = _pick_eid(items, origin, cur, _track_eid, max_dist, cfg, bone, True)
         if best is None:
@@ -3193,15 +4020,21 @@ def _update_cam_trajectory(cfg, items, cam, origin, menu_open, dt=0.0166667):
             _track_eid, _track_eid_t = None, 0.0
             if now - _track_diag_t >= 1.0:
                 _track_diag_t = now
-                _sys_log('[cam:track] no target in fov items=%d fov=%.1f placer=%s %s' % (
-                    len(items), float(cfg[IDX_TRACK_FOV]), type(placer).__name__,
-                    _key_diag(track_key)))
+                _sys_log(
+                    "[cam:track] no target in fov items=%d fov=%.1f placer=%s %s"
+                    % (
+                        len(items),
+                        float(cfg[IDX_TRACK_FOV]),
+                        type(placer).__name__,
+                        _key_diag(track_key),
+                    )
+                )
             return
         e, tt, td, dist, dot = best
         tt = _estimate_lead_position(e, tt, origin, cfg, dt, cur, tracking=not redirect)
         td = _sub(tt, origin)
         try:
-            _track_eid = int(getattr(e, 'id', 0) or 0) or None
+            _track_eid = int(getattr(e, "id", 0) or 0) or None
             _track_eid_t = now
         except Exception:
             _track_eid = None
@@ -3211,11 +4044,13 @@ def _update_cam_trajectory(cfg, items, cam, origin, menu_open, dt=0.0166667):
             c = _vec(cur) or (0.0, 0.0, 1.0)
             t = _norm(_vec(td) or (0.0, 0.0, 1.0))
             theta = math.degrees(math.acos(max(-1.0, min(1.0, _dot(_norm(c), t)))))
-            _sys_log('[cam:track] target dist=%.1f theta=%.2f fallback=%d items=%d %s' % (
-                dist, theta, _track_fallback_n, len(items), _key_diag(track_key)))
+            _sys_log(
+                "[cam:track] target dist=%.1f theta=%.2f fallback=%d items=%d %s"
+                % (dist, theta, _track_fallback_n, len(items), _key_diag(track_key))
+            )
         if redirect:
             _path = None
-            _ray_target = (e, tt, now, getattr(genv, 'space', None))
+            _ray_target = (e, tt, now, getattr(genv, "space", None))
             return
         direction = _filter_view_direction(e, cur, td, cfg, dt)
         _apply_view_transform(placer, cur, direction, float(cfg[IDX_TRACK_SMOOTH]), dt)
@@ -3228,7 +4063,7 @@ def _current_case(entity):
             return cur
     except Exception:
         pass
-    av = getattr(genv, 'avatar', None)
+    av = getattr(genv, "avatar", None)
     if av is not None and av is not entity:
         try:
             cur = _weapon_case(av)
@@ -3242,6 +4077,7 @@ def _current_case(entity):
 def _all_cases(entity):
     cases = []
     seen = set()
+
     def add_case(c):
         if c is not None and id(c) not in seen:
             seen.add(id(c))
@@ -3249,20 +4085,24 @@ def _all_cases(entity):
 
     cur = _current_case(entity)
     add_case(cur)
-    av = getattr(genv, 'avatar', None)
+    av = getattr(genv, "avatar", None)
     for ent in (entity, av):
         if ent is None:
             continue
-        hm = getattr(ent, 'hand_model', None)
+        hm = getattr(ent, "hand_model", None)
         if hm is not None:
-            for fn_name in ('GetCurClientWeaponCase', 'GetCurWeaponCase', 'GetWeaponCase'):
+            for fn_name in (
+                "GetCurClientWeaponCase",
+                "GetCurWeaponCase",
+                "GetWeaponCase",
+            ):
                 try:
                     fn = getattr(hm, fn_name, None)
                     if callable(fn):
                         add_case(fn())
                 except Exception:
                     pass
-            for wd_name in ('weapon_dict', 'weapon_case_dict'):
+            for wd_name in ("weapon_dict", "weapon_case_dict"):
                 try:
                     wd = getattr(hm, wd_name, None)
                     if isinstance(wd, dict):
@@ -3270,17 +4110,17 @@ def _all_cases(entity):
                             add_case(c)
                 except Exception:
                     pass
-        for m_name in ('model', 'hand_model'):
+        for m_name in ("model", "hand_model"):
             md = getattr(ent, m_name, None)
             if md is not None:
                 try:
-                    wd = getattr(md, 'weapon_dict', None)
+                    wd = getattr(md, "weapon_dict", None)
                     if isinstance(wd, dict):
                         for c in list(wd.values()) + list(wd.keys()):
                             add_case(c)
                 except Exception:
                     pass
-        for n in ('weapon_case_mgr', 'GetWeaponCaseMgr', 'weapon_case_dict'):
+        for n in ("weapon_case_mgr", "GetWeaponCaseMgr", "weapon_case_dict"):
             try:
                 m = getattr(ent, n, None)
             except Exception:
@@ -3294,7 +4134,7 @@ def _all_cases(entity):
                     continue
             if m is None:
                 continue
-            d = getattr(m, 'weapon_case_dict', None)
+            d = getattr(m, "weapon_case_dict", None)
             if d is None and isinstance(m, dict):
                 d = m
             if d:
@@ -3311,7 +4151,7 @@ def _find_case(entity, gid):
         return None
     for wc in _all_cases(entity):
         try:
-            if int(getattr(wc, 'gun_id', 0) or 0) == gid:
+            if int(getattr(wc, "gun_id", 0) or 0) == gid:
                 return wc
         except Exception:
             pass
@@ -3334,27 +4174,31 @@ def _call_path(obj, names, variants):
                 continue
             except Exception:
                 continue
-    return ''
+    return ""
 
 
 def _item_transient_check(proto):
-    params = proto.get('use_code_params') or {}
-    return bool(params.get('use_time') or proto.get('end_time') or
-                proto.get('limited_item_time') or proto.get('use_code') == 'PlaceholderItem')
+    params = proto.get("use_code_params") or {}
+    return bool(
+        params.get("use_time")
+        or proto.get("end_time")
+        or proto.get("limited_item_time")
+        or proto.get("use_code") == "PlaceholderItem"
+    )
 
 
 def _target_mesh_avatar():
-    if bool(getattr(genv, 'is_in_hall', True)):
+    if bool(getattr(genv, "is_in_hall", True)):
         return None
-    player = getattr(genv, 'player', None)
+    player = getattr(genv, "player", None)
     candidates = [player]
     if player is not None:
-        candidates.append(getattr(player, 'combat_avatar', None))
-    candidates.extend((_local()[0], getattr(genv, 'avatar', None)))
+        candidates.append(getattr(player, "combat_avatar", None))
+    candidates.extend((_local()[0], getattr(genv, "avatar", None)))
     for entity in candidates:
         if entity is None:
             continue
-        for name in ('IsPlayerCombatAvatar', 'IsCombatAvatar'):
+        for name in ("IsPlayerCombatAvatar", "IsCombatAvatar"):
             value = getattr(entity, name, False)
             if callable(value):
                 value = value()
@@ -3365,20 +4209,20 @@ def _target_mesh_avatar():
 
 def _slot_is_melee_profile(case):
     for cls in type(case).__mro__:
-        if cls.__name__ in ('MeleeCase', 'DualMeleeCase', 'HeirloomCase'):
+        if cls.__name__ in ("MeleeCase", "DualMeleeCase", "HeirloomCase"):
             return True
-    value = getattr(case, 'IsMelee', False)
+    value = getattr(case, "IsMelee", False)
     return bool(value() if callable(value) else value)
 
 
 def _slot_weapon_identifier(case):
-    gid = int(getattr(case, 'gun_id', 0) or 0)
+    gid = int(getattr(case, "gun_id", 0) or 0)
     if gid:
         return gid
-    for name in ('equip_proto', 'body_equip_proto'):
+    for name in ("equip_proto", "body_equip_proto"):
         proto = getattr(case, name, None)
         if proto is not None:
-            gid = int(proto.get('gun_id') or 0)
+            gid = int(proto.get("gun_id") or 0)
             if gid:
                 return gid
     return 0
@@ -3387,19 +4231,22 @@ def _slot_weapon_identifier(case):
 def _resolve_asset_variant(selection, typ):
     import gclient.data.lobby_item_data as lobby
     import gclient.data.gun_skin_template_data as gun
-    wanted = (510, 520, 530, 540, 550, 560) if typ == 2 else (201, 202, 203, 206, 207, 210)
+
+    wanted = (
+        (510, 520, 530, 540, 550, 560) if typ == 2 else (201, 202, 203, 206, 207, 210)
+    )
     item = lobby.data.get(selection)
     template_id = 0
     if item is not None:
-        if int(item.get('sub_type') or 0) not in wanted:
-            raise ValueError('selected item does not belong to this category')
+        if int(item.get("sub_type") or 0) not in wanted:
+            raise ValueError("selected item does not belong to this category")
         if _item_transient_check(item):
-            raise ValueError('selected item is temporary or a placeholder')
-        template_id = int((item.get('guise') or {}).get('template_id') or 0)
+            raise ValueError("selected item is temporary or a placeholder")
+        template_id = int((item.get("guise") or {}).get("template_id") or 0)
     else:
         template_id = int(selection)
         revision = (id(lobby.data), len(lobby.data))
-        if getattr(_resolve_asset_variant, 'template_revision', None) != revision:
+        if getattr(_resolve_asset_variant, "template_revision", None) != revision:
             _resolve_asset_variant.template_items = {}
             _resolve_asset_variant.template_revision = revision
         cached = _resolve_asset_variant.template_items
@@ -3407,22 +4254,29 @@ def _resolve_asset_variant(selection, typ):
         if key not in cached:
             item = None
             for candidate in lobby.data.values():
-                if int(candidate.get('sub_type') or 0) not in wanted or _item_transient_check(candidate):
+                if int(
+                    candidate.get("sub_type") or 0
+                ) not in wanted or _item_transient_check(candidate):
                     continue
-                if int((candidate.get('guise') or {}).get('template_id') or 0) != template_id:
+                if (
+                    int((candidate.get("guise") or {}).get("template_id") or 0)
+                    != template_id
+                ):
                     continue
-                if item is None or int(candidate['id']) < int(item['id']):
+                if item is None or int(candidate["id"]) < int(item["id"]):
                     item = candidate
             # Missing saved templates must not rescan the catalog every tick.
             cached[key] = item
         item = cached[key]
     if item is None or not template_id:
-        raise ValueError('no permanent item matches the selected template')
+        raise ValueError("no permanent item matches the selected template")
     template = gun.data.get(template_id)
     if template is None:
-        raise ValueError('item template is missing')
-    if int(item.get('sub_type') or 0) == 210:
-        raise ValueError('Artifact requires blade/handle/core/effect attributes; a template ID alone is insufficient')
+        raise ValueError("item template is missing")
+    if int(item.get("sub_type") or 0) == 210:
+        raise ValueError(
+            "Artifact requires blade/handle/core/effect attributes; a template ID alone is insufficient"
+        )
     return item, template, template_id
 
 
@@ -3430,59 +4284,84 @@ _visual_fx_bindings = {}
 
 
 def _resolve_visual_descriptor(info, caster_id=None, weapon_hint=None):
-    if not hasattr(info, 'get'):
+    if not hasattr(info, "get"):
         return info
-    local_id = getattr(getattr(genv, 'player', None), 'id', None)
-    caster = info.get('caster_id') or info.get('killer_id') or caster_id
+    local_id = getattr(getattr(genv, "player", None), "id", None)
+    caster = info.get("caster_id") or info.get("killer_id") or caster_id
     if not local_id or str(caster) != str(local_id):
         return info
-    weapon_id = info.get('weapon_id') or (weapon_hint or {}).get('weapon_id')
-    gun_id = info.get('gun_id')
+    weapon_id = info.get("weapon_id") or (weapon_hint or {}).get("weapon_id")
+    gun_id = info.get("gun_id")
     binding = _visual_fx_bindings.get(weapon_id)
     if binding is None and gun_id:
-        binding = next((b for b in _visual_fx_bindings.values() if b['gun_id'] == gun_id), None)
+        binding = next(
+            (b for b in _visual_fx_bindings.values() if b["gun_id"] == gun_id), None
+        )
     if binding is None:
-        template_id = info.get('guise_template_id')
-        module = sys.modules.get('gclient.data.gun_skin_template_data')
-        template = getattr(module, 'data', {}).get(template_id) or {}
-        gun_id = template.get('gun_id')
+        template_id = info.get("guise_template_id")
+        module = sys.modules.get("gclient.data.gun_skin_template_data")
+        template = getattr(module, "data", {}).get(template_id) or {}
+        gun_id = template.get("gun_id")
         if gun_id:
-            binding = next((b for b in _visual_fx_bindings.values() if b['gun_id'] == gun_id), None)
-    if (binding is None or binding['space'] is not getattr(genv, 'space', None) or
-            str(binding['owner_id']) != str(local_id)):
+            binding = next(
+                (b for b in _visual_fx_bindings.values() if b["gun_id"] == gun_id), None
+            )
+    if (
+        binding is None
+        or binding["space"] is not getattr(genv, "space", None)
+        or str(binding["owner_id"]) != str(local_id)
+    ):
         return info
     result = dict(info)
-    result.update(guise_item_id=binding['item_id'], guise_template_id=binding['template_id'])
-    if info.get('kill_team_guise_item_id'):
-        result.update(kill_team_guise_item_id=binding['item_id'],
-                      kill_team_guise_template_id=binding['template_id'])
+    result.update(
+        guise_item_id=binding["item_id"], guise_template_id=binding["template_id"]
+    )
+    if info.get("kill_team_guise_item_id"):
+        result.update(
+            kill_team_guise_item_id=binding["item_id"],
+            kill_team_guise_template_id=binding["template_id"],
+        )
     return result
 
 
 _VISUAL_ATTR_TEMPLATE_KEYS = {
-    'bullet_trace': ('fps_tracer_bullet_id', 'fps_adstracer_bullet_id', 'tps_tracer_bullet_id',
-                     'fps_simple_tracer_bullet_id', 'extra_ballistic_tracer_bullet_id'),
-    'hit_effect': ('skin_hit_object_effect_id',),
-    'kill_effect': ('skin_kill_effect_id', 'kill_avatar_effect_id', 'fps_kill_effect_id',
-                    'skin_dead_effect_id'),
+    "bullet_trace": (
+        "fps_tracer_bullet_id",
+        "fps_adstracer_bullet_id",
+        "tps_tracer_bullet_id",
+        "fps_simple_tracer_bullet_id",
+        "extra_ballistic_tracer_bullet_id",
+    ),
+    "hit_effect": ("skin_hit_object_effect_id",),
+    "kill_effect": (
+        "skin_kill_effect_id",
+        "kill_avatar_effect_id",
+        "fps_kill_effect_id",
+        "skin_dead_effect_id",
+    ),
 }
 
 
 def _proxy_visual_attribute(original, field):
     def getter(case):
-        binding = getattr(case, '_m_fx_meta', None)
-        if (binding is not None and binding['space'] is getattr(genv, 'space', None) and
-                str(binding['owner_id']) == str(getattr(getattr(genv, 'player', None), 'id', None)) and
-                binding['template_id'] == getattr(case, 'guise_id', None)):
-            features = sys.modules.get('gclient.data.item_feature_data')
-            templates = sys.modules.get('gclient.data.gun_skin_template_data')
-            feature = getattr(features, 'data', {}).get(binding['item_id']) or {}
-            template = getattr(templates, 'data', {}).get(binding['template_id']) or {}
+        binding = getattr(case, "_m_fx_meta", None)
+        if (
+            binding is not None
+            and binding["space"] is getattr(genv, "space", None)
+            and str(binding["owner_id"])
+            == str(getattr(getattr(genv, "player", None), "id", None))
+            and binding["template_id"] == getattr(case, "guise_id", None)
+        ):
+            features = sys.modules.get("gclient.data.item_feature_data")
+            templates = sys.modules.get("gclient.data.gun_skin_template_data")
+            feature = getattr(features, "data", {}).get(binding["item_id"]) or {}
+            template = getattr(templates, "data", {}).get(binding["template_id"]) or {}
             keys = _VISUAL_ATTR_TEMPLATE_KEYS.get(field, ())
             if keys:
                 return bool(feature.get(field) and any(template.get(k) for k in keys))
             return bool(feature.get(field))
         return original(case)
+
     getter.__name__ = original.__name__
     getter._m_fx_orig = original
     getter._m_fx_owner = globals()
@@ -3492,6 +4371,7 @@ def _proxy_visual_attribute(original, field):
 def _proxy_hud_effect(original):
     def push(component, info, *args, **kwargs):
         return original(component, _resolve_visual_descriptor(info), *args, **kwargs)
+
     push._m_fx_orig = original
     push._m_fx_owner = globals()
     return push
@@ -3500,25 +4380,36 @@ def _proxy_hud_effect(original):
 def _proxy_death_effect(original):
     def play(model, info, *args, **kwargs):
         import types
-        owner = getattr(model, 'owner', None)
-        raw = getattr(owner, 'final_kill_info', None)
-        decoder = original.__globals__.get('cPickle')
+
+        owner = getattr(model, "owner", None)
+        raw = getattr(owner, "final_kill_info", None)
+        decoder = original.__globals__.get("cPickle")
         if not raw or decoder is None:
             return original(model, info, *args, **kwargs)
         try:
             decoded = decoder.loads(raw)
-            cooked = _resolve_visual_descriptor(decoded, getattr(owner, 'dead_killer', None), info)
+            cooked = _resolve_visual_descriptor(
+                decoded, getattr(owner, "dead_killer", None), info
+            )
         except Exception:
             return original(model, info, *args, **kwargs)
         if cooked is decoded:
             return original(model, info, *args, **kwargs)
         # Isolate decoding for this render call; replicated entity data stays intact.
         namespace = dict(original.__globals__)
-        namespace['cPickle'] = types.SimpleNamespace(loads=lambda value: cooked if value is raw else decoder.loads(value))
-        render = types.FunctionType(original.__code__, namespace, original.__name__,
-                                    original.__defaults__, original.__closure__)
+        namespace["cPickle"] = types.SimpleNamespace(
+            loads=lambda value: cooked if value is raw else decoder.loads(value)
+        )
+        render = types.FunctionType(
+            original.__code__,
+            namespace,
+            original.__name__,
+            original.__defaults__,
+            original.__closure__,
+        )
         render.__kwdefaults__ = original.__kwdefaults__
         return render(model, info, *args, **kwargs)
+
     play._m_fx_orig = original
     play._m_fx_owner = globals()
     return play
@@ -3527,63 +4418,95 @@ def _proxy_death_effect(original):
 def _on_elimination_event(original, entity):
     def callback(caster, *args, **kwargs):
         case = _current_case(entity)
-        hint = {'weapon_id': getattr(case, 'weapon_id', None)} if case is not None else None
-        return original(_resolve_visual_descriptor(caster, getattr(entity, 'id', None), hint), *args, **kwargs)
+        hint = (
+            {"weapon_id": getattr(case, "weapon_id", None)}
+            if case is not None
+            else None
+        )
+        return original(
+            _resolve_visual_descriptor(caster, getattr(entity, "id", None), hint),
+            *args,
+            **kwargs,
+        )
+
     callback._m_fx_orig = original
     callback._m_fx_owner = globals()
     return callback
 
 
 def _install_visual_proxies():
-    module = sys.modules.get('gclient.gameplay.logic_base.equips.weapon_case_base')
-    cls = getattr(module, 'WeaponCaseBase', None)
+    module = sys.modules.get("gclient.gameplay.logic_base.equips.weapon_case_base")
+    cls = getattr(module, "WeaponCaseBase", None)
     if cls is not None:
-        for name, field in (('show_guise_bullet_trace', 'bullet_trace'), ('show_guise_hit_effect', 'hit_effect'),
-                             ('show_guise_kill_effect', 'kill_effect')):
+        for name, field in (
+            ("show_guise_bullet_trace", "bullet_trace"),
+            ("show_guise_hit_effect", "hit_effect"),
+            ("show_guise_kill_effect", "kill_effect"),
+        ):
             descriptor = vars(cls).get(name)
-            current = getattr(descriptor, 'func', None)
-            if callable(current) and getattr(current, '_m_fx_owner', None) is not globals():
-                descriptor.func = _proxy_visual_attribute(getattr(current, '_m_fx_orig', current), field)
-    module = sys.modules.get('gclient.gameplay.uicomponents.hud_killrecord_comp')
+            current = getattr(descriptor, "func", None)
+            if (
+                callable(current)
+                and getattr(current, "_m_fx_owner", None) is not globals()
+            ):
+                descriptor.func = _proxy_visual_attribute(
+                    getattr(current, "_m_fx_orig", current), field
+                )
+    module = sys.modules.get("gclient.gameplay.uicomponents.hud_killrecord_comp")
     for cls in list(vars(module).values()) if module is not None else ():
         if not isinstance(cls, type):
             continue
-        current = vars(cls).get('PushKillRecord')
-        if callable(current) and getattr(current, '_m_fx_owner', None) is not globals():
-            cls.PushKillRecord = _proxy_hud_effect(getattr(current, '_m_fx_orig', current))
-    module = sys.modules.get('gclient.gameplay.logic_base.models.avatar_model')
-    cls = getattr(module, 'AvatarModel', None)
-    current = getattr(cls, 'PlaySkinDeadAnimAndEffect', None)
-    if callable(current) and getattr(current, '_m_fx_owner', None) is not globals():
-        cls.PlaySkinDeadAnimAndEffect = _proxy_death_effect(getattr(current, '_m_fx_orig', current))
-    entity = getattr(genv, 'player', None)
-    for name in ('KillAvatar', 'KnockDownAvatar'):
+        current = vars(cls).get("PushKillRecord")
+        if callable(current) and getattr(current, "_m_fx_owner", None) is not globals():
+            cls.PushKillRecord = _proxy_hud_effect(
+                getattr(current, "_m_fx_orig", current)
+            )
+    module = sys.modules.get("gclient.gameplay.logic_base.models.avatar_model")
+    cls = getattr(module, "AvatarModel", None)
+    current = getattr(cls, "PlaySkinDeadAnimAndEffect", None)
+    if callable(current) and getattr(current, "_m_fx_owner", None) is not globals():
+        cls.PlaySkinDeadAnimAndEffect = _proxy_death_effect(
+            getattr(current, "_m_fx_orig", current)
+        )
+    entity = getattr(genv, "player", None)
+    for name in ("KillAvatar", "KnockDownAvatar"):
         current = getattr(entity, name, None)
-        if callable(current) and getattr(current, '_m_fx_owner', None) is not globals():
-            setattr(entity, name, _on_elimination_event(getattr(current, '_m_fx_orig', current), entity))
+        if callable(current) and getattr(current, "_m_fx_owner", None) is not globals():
+            setattr(
+                entity,
+                name,
+                _on_elimination_event(getattr(current, "_m_fx_orig", current), entity),
+            )
 
 
 def _bind_visual_metadata(case, template_id, item_id):
-    binding = {'template_id': template_id, 'item_id': item_id,
-               'gun_id': _slot_weapon_identifier(case), 'space': getattr(genv, 'space', None),
-               'owner_id': getattr(getattr(genv, 'player', None), 'id', None)}
-    previous = getattr(case, '_m_fx_meta', None)
-    extra = getattr(case, 'extra', None)
-    if (previous == binding and int(getattr(case, 'guise_item_id', 0) or 0) == item_id and
-            (extra is None or extra.get('guise_item_id') == item_id)):
+    binding = {
+        "template_id": template_id,
+        "item_id": item_id,
+        "gun_id": _slot_weapon_identifier(case),
+        "space": getattr(genv, "space", None),
+        "owner_id": getattr(getattr(genv, "player", None), "id", None),
+    }
+    previous = getattr(case, "_m_fx_meta", None)
+    extra = getattr(case, "extra", None)
+    if (
+        previous == binding
+        and int(getattr(case, "guise_item_id", 0) or 0) == item_id
+        and (extra is None or extra.get("guise_item_id") == item_id)
+    ):
         return
     case._m_fx_meta = binding
     try:
         case.guise_item_id = item_id
         if extra is not None:
-            extra['guise_item_id'] = item_id
-        clear = getattr(case, 'ClearGuiseItemCache', None)
+            extra["guise_item_id"] = item_id
+        clear = getattr(case, "ClearGuiseItemCache", None)
         if callable(clear):
             clear()
-        init = getattr(case, 'InitFpsProperty', None)
-        if callable(init) and getattr(case, 'is_fps_weapon', False):
+        init = getattr(case, "InitFpsProperty", None)
+        if callable(init) and getattr(case, "is_fps_weapon", False):
             init()
-        refresh = getattr(case, 'RefreshRacerForChangeGuise', None)
+        refresh = getattr(case, "RefreshRacerForChangeGuise", None)
         if callable(refresh):
             refresh()
     except Exception:
@@ -3591,20 +4514,25 @@ def _bind_visual_metadata(case, template_id, item_id):
         raise
     if _visual_fx_bindings:
         prior = next(iter(_visual_fx_bindings.values()))
-        if prior['space'] is not binding['space'] or prior['owner_id'] != binding['owner_id']:
+        if (
+            prior["space"] is not binding["space"]
+            or prior["owner_id"] != binding["owner_id"]
+        ):
             _visual_fx_bindings.clear()
-    _visual_fx_bindings[int(getattr(case, 'weapon_id', 0) or binding['gun_id'])] = binding
+    _visual_fx_bindings[int(getattr(case, "weapon_id", 0) or binding["gun_id"])] = (
+        binding
+    )
 
 
 def _update_model_appearance(entity, item, typ):
     try:
         selected, template, template_id = _resolve_asset_variant(int(item), int(typ))
-        gid = int(template.get('gun_id') or 0)
+        gid = int(template.get("gun_id") or 0)
         cases = []
         for case in _all_cases(entity):
-            if not callable(getattr(case, 'ChangeWeaponGuise', None)):
+            if not callable(getattr(case, "ChangeWeaponGuise", None)):
                 continue
-            if not bool(getattr(case, 'is_in_combat', False)):
+            if not bool(getattr(case, "is_in_combat", False)):
                 continue
             if _slot_is_melee_profile(case) != (typ == 3):
                 continue
@@ -3612,60 +4540,88 @@ def _update_model_appearance(entity, item, typ):
                 continue
             cases.append(case)
         if typ == 2 and gid <= 0:
-            raise ValueError('selected item has no gun_id')
+            raise ValueError("selected item has no gun_id")
         if not cases:
-            raise ValueError('matching combat weapon case is not loaded; equip the selected weapon first')
-        expected_equip = int(template.get('replace_equip_id') or 0)
+            raise ValueError(
+                "matching combat weapon case is not loaded; equip the selected weapon first"
+            )
+        expected_equip = int(template.get("replace_equip_id") or 0)
         for case in cases:
-            if typ == 3 and expected_equip and int(getattr(case, 'weapon_id', 0) or 0) != expected_equip:
+            if (
+                typ == 3
+                and expected_equip
+                and int(getattr(case, "weapon_id", 0) or 0) != expected_equip
+            ):
                 import gclient.data.equip_data as equips
+
                 target = equips.data.get(expected_equip) or {}
-                current = getattr(case, 'equip_proto', None) or {}
-                if not target.get('equip_case') or target.get('equip_case') != current.get('equip_case'):
-                    raise ValueError('selected melee skin requires a different weapon class; equip that melee class first')
+                current = getattr(case, "equip_proto", None) or {}
+                if not target.get("equip_case") or target.get(
+                    "equip_case"
+                ) != current.get("equip_case"):
+                    raise ValueError(
+                        "selected melee skin requires a different weapon class; equip that melee class first"
+                    )
         _install_visual_proxies()
         accepted = 0
         for case in cases:
-            item_id = int(selected['id'])
-            if int(getattr(case, 'guise_id', 0) or 0) != template_id:
+            item_id = int(selected["id"])
+            if int(getattr(case, "guise_id", 0) or 0) != template_id:
                 # Dispatch through the actual case subclass, including DualMeleeCase.
                 case.ChangeWeaponGuise(template_id, guise_item_id=item_id)
-            if int(getattr(case, 'guise_id', 0) or 0) != template_id:
-                raise ValueError('weapon case did not accept the template (model/resources may be unavailable)')
+            if int(getattr(case, "guise_id", 0) or 0) != template_id:
+                raise ValueError(
+                    "weapon case did not accept the template (model/resources may be unavailable)"
+                )
             _bind_visual_metadata(case, template_id, item_id)
             accepted += 1
-        return 'ChangeWeaponGuise template=%d item=%d cases=%d' % (template_id, int(selected['id']), accepted)
+        return "ChangeWeaponGuise template=%d item=%d cases=%d" % (
+            template_id,
+            int(selected["id"]),
+            accepted,
+        )
     except Exception as error:
-        _sys_log('[sys:asset] request failed type=%d selection=%d: %s: %s' %
-                 (typ, item, type(error).__name__, error))
-        return ''
-
+        _sys_log(
+            "[sys:asset] request failed type=%d selection=%d: %s: %s"
+            % (typ, item, type(error).__name__, error)
+        )
+        return ""
 
 
 def _apply_hero(entity, item):
     import gclient.data.lobby_item_data as lobby
     import gshare.consts as consts
+
     try:
         proto = lobby.data.get(item)
-        if proto is None or int(proto.get('sub_type') or 0) != 300 or _item_transient_check(proto):
-            raise ValueError('not a permanent character item')
+        if (
+            proto is None
+            or int(proto.get("sub_type") or 0) != 300
+            or _item_transient_check(proto)
+        ):
+            raise ValueError("not a permanent character item")
         current_hero = _hero_of(entity) or _local_hero_id()
-        wanted_hero = int(proto.get('hero_id') or 0)
+        wanted_hero = int(proto.get("hero_id") or 0)
         if not wanted_hero or current_hero != wanted_hero:
-            raise ValueError('character hero=%d does not match current combat hero=%d' % (wanted_hero, current_hero))
-        clothes = getattr(entity, 'arm_clothes', None)
-        callback = getattr(entity, '_on_set_arm_clothes', None)
-        display = getattr(entity, 'GetDisplayHeroSkinItemId', None)
+            raise ValueError(
+                "character hero=%d does not match current combat hero=%d"
+                % (wanted_hero, current_hero)
+            )
+        clothes = getattr(entity, "arm_clothes", None)
+        callback = getattr(entity, "_on_set_arm_clothes", None)
+        display = getattr(entity, "GetDisplayHeroSkinItemId", None)
         if clothes is None or not callable(callback) or not callable(display):
-            raise ValueError('combat avatar clothing callback is unavailable')
+            raise ValueError("combat avatar clothing callback is unavailable")
         suit_key = consts.ItemSubType.Suit
         old = dict(clothes)
         if int(display() or 0) == item:
-            return 'arm_clothes already selected item=%d' % item
+            return "arm_clothes already selected item=%d" % item
         try:
             clothes[suit_key] = item
             if int(display() or 0) != item:
-                raise ValueError('display state did not accept the selected clothing item')
+                raise ValueError(
+                    "display state did not accept the selected clothing item"
+                )
             callback(old)
         except Exception:
             if suit_key in old:
@@ -3673,17 +4629,19 @@ def _apply_hero(entity, item):
             else:
                 clothes.pop(suit_key, None)
             raise
-        return 'combat arm_clothes -> ShowModel item=%d' % item
+        return "combat arm_clothes -> ShowModel item=%d" % item
     except Exception as error:
-        _sys_log('[sys:asset] character request failed item=%d: %s: %s' % (item, type(error).__name__, error))
-        return ''
-
+        _sys_log(
+            "[sys:asset] character request failed item=%d: %s: %s"
+            % (item, type(error).__name__, error)
+        )
+        return ""
 
 
 def _find_doll():
     try:
-        for e in getattr(genv.space, 'entities', {}).values():
-            if type(e).__name__ == 'Doll':
+        for e in getattr(genv.space, "entities", {}).values():
+            if type(e).__name__ == "Doll":
                 return e
     except Exception:
         pass
@@ -3692,7 +4650,11 @@ def _find_doll():
 
 def _apply(cfg):
     global _last_apply_seq, _last_apply_try, _apply_tries, _apply_seq_seen
-    seq, typ, item = int(cfg[IDX_APPLY_SEQ]), int(cfg[IDX_APPLY_TYPE]), int(cfg[IDX_APPLY_ITEM])
+    seq, typ, item = (
+        int(cfg[IDX_APPLY_SEQ]),
+        int(cfg[IDX_APPLY_TYPE]),
+        int(cfg[IDX_APPLY_ITEM]),
+    )
     if typ not in (1, 2, 3) or not item:
         return
     if int(cfg[IDX_AUTO_THEME]):
@@ -3707,10 +4669,16 @@ def _apply(cfg):
         return
     _last_apply_try = time.time()
     try:
-        via = _apply_hero(entity, item) if typ == 1 else _update_model_appearance(entity, item, typ)
+        via = (
+            _apply_hero(entity, item)
+            if typ == 1
+            else _update_model_appearance(entity, item, typ)
+        )
         if via:
             _last_apply_seq, _apply_tries = seq, 0
-            _sys_log('[sys:asset] update requested type=%d item=%d via=%s' % (typ, item, via))
+            _sys_log(
+                "[sys:asset] update requested type=%d item=%d via=%s" % (typ, item, via)
+            )
         else:
             _apply_tries += 1
             if _apply_tries >= 8:
@@ -3719,13 +4687,13 @@ def _apply(cfg):
         _sys_log(traceback.format_exc())
 
 
-
 def _enqueue_appearance_task(typ, item):
     if not item:
         return
     if typ == 1 and _asset_preserve_active:
         try:
             import gclient.data.lobby_item_data as lobby
+
             want = _hero_of(lobby.data.get(item))
             cur = _local_hero_id()
             if want and cur and want != cur:
@@ -3749,58 +4717,80 @@ def _dispatch_appearance_queue():
     typ, item = _appearance_task.pop(0)
     key = (typ, item)
     try:
-        via = _apply_hero(entity, item) if typ == 1 else _update_model_appearance(entity, item, typ)
+        via = (
+            _apply_hero(entity, item)
+            if typ == 1
+            else _update_model_appearance(entity, item, typ)
+        )
         if via:
             _appearance_fail.pop(key, None)
-            _sys_log('[sys:asset] update requested type=%d item=%d via=%s' % (typ, item, via))
+            _sys_log(
+                "[sys:asset] update requested type=%d item=%d via=%s" % (typ, item, via)
+            )
         else:
             count = _appearance_fail.get(key, 0) + 1
             _appearance_fail[key] = count
             if count < 6:
                 _appearance_task.append(key)
             else:
-                _sys_log('[sys:asset] retries stopped type=%d item=%d; see request error above' % key)
+                _sys_log(
+                    "[sys:asset] retries stopped type=%d item=%d; see request error above"
+                    % key
+                )
     except Exception:
         _sys_log(traceback.format_exc())
 
 
-
 def _cached_manifest_path():
     import os
-    local = os.environ.get('LOCALAPPDATA')
+
+    local = os.environ.get("LOCALAPPDATA")
     if local:
-        return os.path.join(local, 'CiyE', 'BloodStrike', 'skin_inventory.bin')
-    return os.path.join(IPC_DIR, 'skin_inventory.bin')
+        return os.path.join(local, "CiyE", "BloodStrike", "skin_inventory.bin")
+    return os.path.join(IPC_DIR, "skin_inventory.bin")
 
 
 def _read_asset_manifest(force=False):
     import os
+
     now = time.time()
-    cached = getattr(_read_asset_manifest, 'records', None)
-    if not force and now < getattr(_read_asset_manifest, 'next_poll', 0):
+    cached = getattr(_read_asset_manifest, "records", None)
+    if not force and now < getattr(_read_asset_manifest, "next_poll", 0):
         return cached
     _read_asset_manifest.next_poll = now + 1.0
     try:
         path = _cached_manifest_path()
         stat = os.stat(path)
         stamp = (stat.st_mtime_ns, stat.st_size)
-        if stamp == getattr(_read_asset_manifest, 'stamp', None):
+        if stamp == getattr(_read_asset_manifest, "stamp", None):
             return cached
-        with open(path, 'rb') as stream:
+        with open(path, "rb") as stream:
             raw = stream.read(12 + 4096 * 64 + 1)
         if len(raw) < 12:
-            raise ValueError('inventory header is incomplete')
-        magic, version, count = struct.unpack_from('<III', raw)
-        if magic != 0x42534956 or version != 1 or count > 4096 or len(raw) != 12 + count * 64:
-            raise ValueError('inventory format or size is invalid')
+            raise ValueError("inventory header is incomplete")
+        magic, version, count = struct.unpack_from("<III", raw)
+        if (
+            magic != 0x42534956
+            or version != 1
+            or count > 4096
+            or len(raw) != 12 + count * 64
+        ):
+            raise ValueError("inventory format or size is invalid")
         active = {}
         seen = set()
         for offset in range(12, len(raw), 64):
-            typ, slot, selection, enabled, _ = struct.unpack_from('<IIII48s', raw, offset)
-            if typ not in (1, 2, 3) or not slot or not selection or enabled not in (0, 1):
-                raise ValueError('invalid inventory entry')
+            typ, slot, selection, enabled, _ = struct.unpack_from(
+                "<IIII48s", raw, offset
+            )
+            if (
+                typ not in (1, 2, 3)
+                or not slot
+                or not selection
+                or enabled not in (0, 1)
+            ):
+                raise ValueError("invalid inventory entry")
             if (typ, selection) in seen or (enabled and (typ, slot) in active):
-                raise ValueError('duplicate inventory entry or active slot')
+                raise ValueError("duplicate inventory entry or active slot")
             seen.add((typ, selection))
             if enabled:
                 active[(typ, slot)] = (typ, slot, selection)
@@ -3812,54 +4802,74 @@ def _read_asset_manifest(force=False):
         _read_asset_manifest.stamp = None
         _read_asset_manifest.error = None
     except Exception as error:
-        message = '%s: %s' % (type(error).__name__, error)
-        if message != getattr(_read_asset_manifest, 'error', None):
-            _sys_log('[sys:asset] manifest could not be loaded: ' + message)
+        message = "%s: %s" % (type(error).__name__, error)
+        if message != getattr(_read_asset_manifest, "error", None):
+            _sys_log("[sys:asset] manifest could not be loaded: " + message)
         _read_asset_manifest.error = message
         # Keep the last valid inventory; never replace a damaged file with cfg defaults.
         if cached is None:
             _read_asset_manifest.records = ()
-    return getattr(_read_asset_manifest, 'records', None)
+    return getattr(_read_asset_manifest, "records", None)
 
 
 def _resolve_manifest_targets(entity, records):
     import gclient.data.lobby_item_data as lobby
     import gclient.data.equip_data as equips
+
     hero = _hero_of(entity) or _local_hero_id()
-    cases = [case for case in _all_cases(entity)
-             if callable(getattr(case, 'ChangeWeaponGuise', None)) and
-             bool(getattr(case, 'is_in_combat', False))]
-    loaded_guns = {_slot_weapon_identifier(case) for case in cases if not _slot_is_melee_profile(case)}
+    cases = [
+        case
+        for case in _all_cases(entity)
+        if callable(getattr(case, "ChangeWeaponGuise", None))
+        and bool(getattr(case, "is_in_combat", False))
+    ]
+    loaded_guns = {
+        _slot_weapon_identifier(case)
+        for case in cases
+        if not _slot_is_melee_profile(case)
+    }
     has_melee = any(_slot_is_melee_profile(case) for case in cases)
     targets = []
     for typ, slot, selection in records:
         try:
             if typ == 1:
                 proto = lobby.data.get(selection) or {}
-                if (int(proto.get('sub_type') or 0) == 300 and
-                        not _item_transient_check(proto) and
-                        int(proto.get('hero_id') or 0) == hero == slot):
+                if (
+                    int(proto.get("sub_type") or 0) == 300
+                    and not _item_transient_check(proto)
+                    and int(proto.get("hero_id") or 0) == hero == slot
+                ):
                     targets.append((typ, selection))
                 continue
             if (typ == 2 and slot not in loaded_guns) or (typ == 3 and not has_melee):
                 continue
             proto, template, _ = _resolve_asset_variant(selection, typ)
             if typ == 2:
-                gid = int(template.get('gun_id') or 0)
-                if gid == slot and gid > 0 and any(not _slot_is_melee_profile(case) and
-                        _slot_weapon_identifier(case) == gid for case in cases):
+                gid = int(template.get("gun_id") or 0)
+                if (
+                    gid == slot
+                    and gid > 0
+                    and any(
+                        not _slot_is_melee_profile(case)
+                        and _slot_weapon_identifier(case) == gid
+                        for case in cases
+                    )
+                ):
                     targets.append((typ, selection))
             else:
-                if int(proto.get('sub_type') or 0) * 100 + 2 != slot:
+                if int(proto.get("sub_type") or 0) * 100 + 2 != slot:
                     continue
-                expected = int(template.get('replace_equip_id') or 0)
-                wanted_class = (equips.data.get(expected) or {}).get('equip_case')
+                expected = int(template.get("replace_equip_id") or 0)
+                wanted_class = (equips.data.get(expected) or {}).get("equip_case")
                 for case in cases:
                     if not _slot_is_melee_profile(case):
                         continue
-                    current = getattr(case, 'equip_proto', None) or {}
-                    if not expected or expected == int(getattr(case, 'weapon_id', 0) or 0) or (
-                            wanted_class and wanted_class == current.get('equip_case')):
+                    current = getattr(case, "equip_proto", None) or {}
+                    if (
+                        not expected
+                        or expected == int(getattr(case, "weapon_id", 0) or 0)
+                        or (wanted_class and wanted_class == current.get("equip_case"))
+                    ):
                         # Overlapping melee categories use the most recently selected compatible skin.
                         targets = [target for target in targets if target[0] != 3]
                         targets.append((typ, selection))
@@ -3885,19 +4895,40 @@ def _sync_configured_appearance(cfg):
         _appearance_fail.clear()
         return
     seq = int(cfg[IDX_APPLY_SEQ])
-    records = _read_asset_manifest(seq != getattr(_sync_configured_appearance, 'inventory_seq', None))
+    records = _read_asset_manifest(
+        seq != getattr(_sync_configured_appearance, "inventory_seq", None)
+    )
     _sync_configured_appearance.inventory_seq = seq
     if records is None:
         # Compatibility for configurations saved before Inventory existed.
-        want = tuple((typ, int(cfg[index])) for typ, index in
-                     ((1, IDX_THEME_HERO), (2, IDX_THEME_GUN), (3, IDX_THEME_KNIFE))
-                     if int(cfg[index]))
+        want = tuple(
+            (typ, int(cfg[index]))
+            for typ, index in (
+                (1, IDX_THEME_HERO),
+                (2, IDX_THEME_GUN),
+                (3, IDX_THEME_KNIFE),
+            )
+            if int(cfg[index])
+        )
     else:
         want = _resolve_manifest_targets(entity, records)
-    cases = tuple((id(case), _slot_weapon_identifier(case), int(getattr(case, 'weapon_id', 0) or 0),
-                   bool(getattr(case, 'is_in_combat', False))) for case in _all_cases(entity))
-    state = (want, seq, id(entity), id(getattr(genv, 'space', None)),
-             _hero_of(entity) or _local_hero_id(), cases)
+    cases = tuple(
+        (
+            id(case),
+            _slot_weapon_identifier(case),
+            int(getattr(case, "weapon_id", 0) or 0),
+            bool(getattr(case, "is_in_combat", False)),
+        )
+        for case in _all_cases(entity)
+    )
+    state = (
+        want,
+        seq,
+        id(entity),
+        id(getattr(genv, "space", None)),
+        _hero_of(entity) or _local_hero_id(),
+        cases,
+    )
     if state != _asset_auto_seen or now - _asset_last_sync > 20.0:
         _asset_auto_seen = state
         _asset_last_sync = now
@@ -3907,32 +4938,62 @@ def _sync_configured_appearance(cfg):
             _enqueue_appearance_task(typ, item)
 
 
-
-
 UNLOCK_TRUE = {
-    'unlock', 'unlocked', 'is_unlock', 'is_unlocked', 'is_owned', 'owned', 'is_get',
-    'is_have', 'have', 'can_use', 'usable', 'is_valid', 'is_open', 'open', 'enable',
-    'enabled', 'is_enable', 'is_enabled', 'is_active', 'active', 'is_obtain', 'obtained',
-    'is_received', 'received', 'is_free', 'free',
+    "unlock",
+    "unlocked",
+    "is_unlock",
+    "is_unlocked",
+    "is_owned",
+    "owned",
+    "is_get",
+    "is_have",
+    "have",
+    "can_use",
+    "usable",
+    "is_valid",
+    "is_open",
+    "open",
+    "enable",
+    "enabled",
+    "is_enable",
+    "is_enabled",
+    "is_active",
+    "active",
+    "is_obtain",
+    "obtained",
+    "is_received",
+    "received",
+    "is_free",
+    "free",
 }
 UNLOCK_FALSE = {
-    'lock', 'locked', 'is_lock', 'is_locked', 'disable', 'disabled', 'is_disable',
-    'is_disabled', 'forbid', 'forbidden', 'is_forbid', 'need_unlock',
+    "lock",
+    "locked",
+    "is_lock",
+    "is_locked",
+    "disable",
+    "disabled",
+    "is_disable",
+    "is_disabled",
+    "forbid",
+    "forbidden",
+    "is_forbid",
+    "need_unlock",
 }
 
 
 def _iter_data_entries():
     for name, mod in list(sys.modules.items()):
-        if not name.startswith('gclient.data'):
+        if not name.startswith("gclient.data"):
             continue
         try:
-            data = getattr(mod, 'data', None)
+            data = getattr(mod, "data", None)
         except Exception:
             continue
         if data is None:
             continue
         try:
-            if hasattr(data, 'values'):
+            if hasattr(data, "values"):
                 vals = data.values()
             elif isinstance(data, (list, tuple)):
                 vals = data
@@ -3942,7 +5003,7 @@ def _iter_data_entries():
             continue
         try:
             for v in vals:
-                if hasattr(v, 'keys'):
+                if hasattr(v, "keys"):
                     yield v
         except Exception:
             pass
@@ -4004,7 +5065,7 @@ def _sync_cosmetics_batch():
 
 def _bind_cosmetic_predicates():
     for name, mod in list(sys.modules.items()):
-        if not (name.startswith('gclient') or name.startswith('gshare')):
+        if not (name.startswith("gclient") or name.startswith("gshare")):
             continue
         try:
             attrs = dir(mod)
@@ -4012,9 +5073,16 @@ def _bind_cosmetic_predicates():
             continue
         for attr in attrs:
             low = attr.lower()
-            if not any(x in low for x in ('unlock', 'owned', 'is_have', 'can_use', 'obtain')):
+            if not any(
+                x in low for x in ("unlock", "owned", "is_have", "can_use", "obtain")
+            ):
                 continue
-            if not (low.startswith('is') or low.startswith('has') or low.startswith('check') or low.startswith('can')):
+            if not (
+                low.startswith("is")
+                or low.startswith("has")
+                or low.startswith("check")
+                or low.startswith("can")
+            ):
                 continue
             key = (name, attr)
             if key in _wrapped_preds:
@@ -4023,12 +5091,13 @@ def _bind_cosmetic_predicates():
                 fn = getattr(mod, attr, None)
             except Exception:
                 continue
-            if not callable(fn) or not hasattr(fn, '__code__'):
+            if not callable(fn) or not hasattr(fn, "__code__"):
                 continue
 
             def make(orig):
                 def pred(*args, **kwargs):
                     return True
+
                 pred._m_wrapped = True
                 return pred
 
@@ -4055,33 +5124,36 @@ def _refresh_runtime_cosmetics():
             if not _unlock_done:
                 _bind_cosmetic_predicates()
                 _unlock_done = True
-            _sys_log('unlock pass done changed=%d preds=%d took=%.2fs' % (
-                _unlock_changed, len(_wrapped_preds), time.time() - _unlock_scan_t))
+            _sys_log(
+                "unlock pass done changed=%d preds=%d took=%.2fs"
+                % (_unlock_changed, len(_wrapped_preds), time.time() - _unlock_scan_t)
+            )
     except Exception:
         _unlock_iter = None
         _sys_log(traceback.format_exc())
 
 
-_killfx_family_best = None   # family_key -> {'kill_hud_id':int, 'hit_effect':int, 'trail_effect':int, 'template_id':int}
-_killfx_catalog_rev = None   # (len, mtime surrogate) to detect catalog reload
+_killfx_family_best = None  # family_key -> {'kill_hud_id':int, 'hit_effect':int, 'trail_effect':int, 'template_id':int}
+_killfx_catalog_rev = None  # (len, mtime surrogate) to detect catalog reload
 _killfx_log_t = 0.0
 _killfx_filled = 0
+
 
 def _killfx_family_key(proto):
     """Group skins so premium members can lend their effect IDs to fellow family
     members. Members of a weapon-skin family share hero_id + guise.template_id
     (model) OR are upgrade siblings (same root). Fall back to gun_id when no
     tighter grouping is available."""
-    hero = proto.get('hero_id') or proto.get('hero_skin_id')
-    template = int((proto.get('guise') or {}).get('template_id') or 0)
+    hero = proto.get("hero_id") or proto.get("hero_skin_id")
+    template = int((proto.get("guise") or {}).get("template_id") or 0)
     if hero and template:
-        return ('ht', int(hero), template)
+        return ("ht", int(hero), template)
     if template:
-        return ('t', template)
-    gun = int(proto.get('gun_id') or 0)
+        return ("t", template)
+    gun = int(proto.get("gun_id") or 0)
     if gun:
-        return ('g', gun)
-    return ('id', int(proto.get('id') or 0))
+        return ("g", gun)
+    return ("id", int(proto.get("id") or 0))
 
 
 def _killfx_build_family_best(rows):
@@ -4091,23 +5163,33 @@ def _killfx_build_family_best(rows):
     for proto in rows.values():
         if not isinstance(proto, dict):
             continue
-        sub = int(proto.get('sub_type') or 0)
+        sub = int(proto.get("sub_type") or 0)
         is_gun = sub in (510, 520, 530, 540, 550, 560)
         is_knife = sub in (201, 202, 203, 206, 207, 210)
         if not (is_gun or is_knife):
             continue
-        q = int(proto.get('quality') or 0)
+        q = int(proto.get("quality") or 0)
         key = _killfx_family_key(proto)
-        slot = best.setdefault(key, {'quality': 0, 'kill_hud_id': 0, 'hit_effect': 0, 'trail_effect': 0, 'kill_effect': 0, 'template_id': 0})
-        template = int((proto.get('guise') or {}).get('template_id') or 0)
-        for field in ('kill_hud_id', 'hit_effect', 'trail_effect', 'kill_effect'):
+        slot = best.setdefault(
+            key,
+            {
+                "quality": 0,
+                "kill_hud_id": 0,
+                "hit_effect": 0,
+                "trail_effect": 0,
+                "kill_effect": 0,
+                "template_id": 0,
+            },
+        )
+        template = int((proto.get("guise") or {}).get("template_id") or 0)
+        for field in ("kill_hud_id", "hit_effect", "trail_effect", "kill_effect"):
             v = proto.get(field)
-            if v and (not slot[field] or q >= slot['quality']):
+            if v and (not slot[field] or q >= slot["quality"]):
                 slot[field] = int(v)
-        if template and (not slot['template_id'] or q > slot['quality']):
-            slot['template_id'] = template
-        if q > slot['quality']:
-            slot['quality'] = q
+        if template and (not slot["template_id"] or q > slot["quality"]):
+            slot["template_id"] = template
+        if q > slot["quality"]:
+            slot["quality"] = q
     return best
 
 
@@ -4119,7 +5201,7 @@ def _killfx_scan():
         import gclient.data.lobby_item_data as lobby
     except Exception:
         return None, None
-    rows = getattr(lobby, 'data', None)
+    rows = getattr(lobby, "data", None)
     if not isinstance(rows, dict):
         return None, None
     rev = (len(rows), id(rows))
@@ -4131,8 +5213,9 @@ def _killfx_scan():
 
 _killfx_patched_rev = None
 _killfx_local_pass_t = 0.0
-_killfx_patch_iter = None      # resumable iterator over rows.values()
+_killfx_patch_iter = None  # resumable iterator over rows.values()
 _killfx_patch_filled = 0
+
 
 def _killfx_patch_catalog_step(rows, best, budget=0.002):
     """Incremental catalog patch, budgeted so one frame never blocks on a huge
@@ -4148,13 +5231,13 @@ def _killfx_patch_catalog_step(rows, best, budget=0.002):
             proto = next(_killfx_patch_iter)
             if not isinstance(proto, dict):
                 continue
-            sub = int(proto.get('sub_type') or 0)
+            sub = int(proto.get("sub_type") or 0)
             if sub not in (510, 520, 530, 540, 550, 560, 201, 202, 203, 206, 207, 210):
                 continue
             slot = best.get(_killfx_family_key(proto))
             if not slot:
                 continue
-            for field in ('kill_hud_id', 'hit_effect', 'trail_effect', 'kill_effect'):
+            for field in ("kill_hud_id", "hit_effect", "trail_effect", "kill_effect"):
                 v = slot[field]
                 if v and not proto.get(field):
                     proto[field] = v
@@ -4181,7 +5264,10 @@ def _force_killfx_on_equipped():
     if _killfx_patched_rev != _killfx_catalog_rev:
         if _killfx_patch_catalog_step(rows, best):
             _killfx_patched_rev = _killfx_catalog_rev
-            _sys_log('force_killfx catalog patched fields_filled=%d families=%d' % (_killfx_filled, len(best)))
+            _sys_log(
+                "force_killfx catalog patched fields_filled=%d families=%d"
+                % (_killfx_filled, len(best))
+            )
         # Don't proceed to pass 2 until pass 1 is done — avoids compounding work on the same frame.
         return
 
@@ -4194,28 +5280,28 @@ def _force_killfx_on_equipped():
     if local is None:
         return
     cases = []
-    for name in ('gun_case', 'weapon_case', 'main_case', 'cur_weapon_case'):
+    for name in ("gun_case", "weapon_case", "main_case", "cur_weapon_case"):
         wc = getattr(local, name, None)
         if wc is not None:
             cases.append(wc)
     try:
-        slots = getattr(local, 'weapon_cases', None)
+        slots = getattr(local, "weapon_cases", None)
         if slots:
-            for c in (slots.values() if hasattr(slots, 'values') else slots):
+            for c in slots.values() if hasattr(slots, "values") else slots:
                 if c is not None:
                     cases.append(c)
     except Exception:
         pass
     changed = 0
     for case in cases:
-        for pname in ('equip_proto', 'body_equip_proto', 'weapon_proto', 'proto'):
+        for pname in ("equip_proto", "body_equip_proto", "weapon_proto", "proto"):
             proto = getattr(case, pname, None)
             if not isinstance(proto, dict):
                 continue
             slot = best.get(_killfx_family_key(proto))
             if not slot:
                 continue
-            for field in ('kill_hud_id', 'hit_effect', 'trail_effect', 'kill_effect'):
+            for field in ("kill_hud_id", "hit_effect", "trail_effect", "kill_effect"):
                 v = slot[field]
                 if v and proto.get(field) != v:
                     proto[field] = v
@@ -4223,7 +5309,10 @@ def _force_killfx_on_equipped():
     now = time.time()
     if changed and now - _killfx_log_t > 10.0:
         _killfx_log_t = now
-        _sys_log('force_killfx live changes=%d cases=%d families=%d' % (changed, len(cases), len(best)))
+        _sys_log(
+            "force_killfx live changes=%d cases=%d families=%d"
+            % (changed, len(cases), len(best))
+        )
 
 
 def _serialize_frame_data(cfg, cam, in_match, origin, lpos, items):
@@ -4233,18 +5322,22 @@ def _serialize_frame_data(cfg, cam, in_match, origin, lpos, items):
     pitch = 0.0
     fov = 0.0
     if cam is not None:
-        fwd = _vec(_cam_dir(cam)) or _vec(getattr(getattr(cam, 'Transform', None), 'z_axis', None)) or fwd
+        fwd = (
+            _vec(_cam_dir(cam))
+            or _vec(getattr(getattr(cam, "Transform", None), "z_axis", None))
+            or fwd
+        )
         try:
-            cam2 = getattr(genv, 'camera', None)
-            placer = getattr(cam2, 'placer', None)
-            direc = getattr(placer, 'Direction', None)
+            cam2 = getattr(genv, "camera", None)
+            placer = getattr(cam2, "placer", None)
+            direc = getattr(placer, "Direction", None)
             if direc is not None:
-                yaw = float(getattr(direc, 'yaw', 0.0))
-                pitch = float(getattr(direc, 'pitch', 0.0))
+                yaw = float(getattr(direc, "yaw", 0.0))
+                pitch = float(getattr(direc, "pitch", 0.0))
         except Exception:
             pass
         try:
-            fov = float(getattr(cam, 'FieldOfView', 0.0) or 0.0)
+            fov = float(getattr(cam, "FieldOfView", 0.0) or 0.0)
         except Exception:
             pass
     sw, sh = 0.0, 0.0
@@ -4264,13 +5357,27 @@ def _serialize_frame_data(cfg, cam, in_match, origin, lpos, items):
     except Exception:
         lhid = 0
     buf = bytearray(STATE_SIZE)
-    struct.pack_into(STATE_FMT, buf, 0, STATE_MAGIC, VERSION, _state_seq, 0,
-                     int(time.time() * 1000) & 0xFFFFFFFFFFFFFFFF,
-                     sw, sh,
-                     *(lpos or (0.0, 0.0, 0.0)),
-                     *(origin if origin is not None else (0.0, 0.0, 0.0)),
-                     *fwd, yaw, pitch, fov,
-                     1 if in_match else 0, 1 if origin is not None else 0, lhid)
+    struct.pack_into(
+        STATE_FMT,
+        buf,
+        0,
+        STATE_MAGIC,
+        VERSION,
+        _state_seq,
+        0,
+        int(time.time() * 1000) & 0xFFFFFFFFFFFFFFFF,
+        sw,
+        sh,
+        *(lpos or (0.0, 0.0, 0.0)),
+        *(origin if origin is not None else (0.0, 0.0, 0.0)),
+        *fwd,
+        yaw,
+        pitch,
+        fov,
+        1 if in_match else 0,
+        1 if origin is not None else 0,
+        lhid,
+    )
     off = STATE_HEAD_SIZE
     n = 0
     if in_match and items:
@@ -4303,22 +5410,44 @@ def _serialize_frame_data(cfg, cam, in_match, origin, lpos, items):
                 team_i = 0
             try:
                 bones_data = ps if (ps and len(ps) == 32) else ([-1.0] * 32)
-                struct.pack_into(ENT_FMT, buf, off,
-                                 eid_i, _bytes(_ename(e), 40), _bytes(gun, 32),
-                                 ht[0], ht[1], ht[2], feet[0], feet[1], feet[2],
-                                 ph[0], ph[1], pf[0], pf[1],
-                                 float(dist), _hp(e), _max_hp(e), _armor(e), _max_armor(e), team_i,
-                                 vis, 1 if is_team else 0, 1 if getattr(e, 'IsMonster', False) else 0, 1,
-                                 1 if is_dying else 0,
-                                 *bones_data)
+                struct.pack_into(
+                    ENT_FMT,
+                    buf,
+                    off,
+                    eid_i,
+                    _bytes(_ename(e), 40),
+                    _bytes(gun, 32),
+                    ht[0],
+                    ht[1],
+                    ht[2],
+                    feet[0],
+                    feet[1],
+                    feet[2],
+                    ph[0],
+                    ph[1],
+                    pf[0],
+                    pf[1],
+                    float(dist),
+                    _hp(e),
+                    _max_hp(e),
+                    _armor(e),
+                    _max_armor(e),
+                    team_i,
+                    vis,
+                    1 if is_team else 0,
+                    1 if getattr(e, "IsMonster", False) else 0,
+                    1,
+                    1 if is_dying else 0,
+                    *bones_data,
+                )
             except Exception:
                 continue
             off += ENT_SIZE
             n += 1
             if n >= MAX_ENTITIES:
                 break
-    struct.pack_into('<I', buf, 12, n)
-    return buf[:STATE_HEAD_SIZE + n * ENT_SIZE]
+    struct.pack_into("<I", buf, 12, n)
+    return buf[: STATE_HEAD_SIZE + n * ENT_SIZE]
 
 
 _G = globals()
@@ -4329,11 +5458,11 @@ def _bind_genv():
     # the client env as `builtins.genv` only once it exists. Binding it here keeps a
     # frame that runs before that (login screen) from raising NameError, and picks up
     # a replacement object after a scene change.
-    g = getattr(builtins, 'genv', None)
+    g = getattr(builtins, "genv", None)
     if g is None:
         return None
-    if _G.get('genv') is not g:
-        _G['genv'] = g
+    if _G.get("genv") is not g:
+        _G["genv"] = g
     return g
 
 
@@ -4341,7 +5470,7 @@ def _on_story_tick(dt):
     global _last_state, _fire_release_at, _last_catalog_check, _track_busy
     global _last_gather, _gather_cache, _last_hooks, _last_scrub, _diag_t
     global _perf_t, _perf_last
-    if int(getattr(builtins, '_m_generation', 0) or 0) != _my_gen:
+    if int(getattr(builtins, "_m_generation", 0) or 0) != _my_gen:
         return
     # No client env yet (loading screen, login): every bare `genv` below would
     # raise NameError once per frame, and an exception storm on the engine tick
@@ -4360,7 +5489,7 @@ def _on_story_tick(dt):
         now = t0
         if dt > 0.4 and now - _perf_t >= 1.0:
             _perf_t = now
-            _sys_log('perf stutter dtime=%.3f' % (dt,))
+            _sys_log("perf stutter dtime=%.3f" % (dt,))
         if now - _last_hooks >= 15.0:
             _last_hooks = now
             _install_instance_hooks()
@@ -4375,10 +5504,10 @@ def _on_story_tick(dt):
             _mouse(False)
             _fire_release_at = 0.0
         menu_open = _flag(cfg, F_MENU_OPEN)
-        in_match = not bool(getattr(genv, 'is_in_hall', True))
+        in_match = not bool(getattr(genv, "is_in_hall", True))
         _sync_ray_interceptor(cfg, in_match)
         _apply(cfg)
-        if now - getattr(_sync_configured_appearance, '_t', 0.0) >= 1.0:
+        if now - getattr(_sync_configured_appearance, "_t", 0.0) >= 1.0:
             _sync_configured_appearance._t = now
             _sync_configured_appearance(cfg)
             _dispatch_appearance_queue()
@@ -4403,22 +5532,45 @@ def _on_story_tick(dt):
             if render_on and now - _diag_t >= 120.0:
                 _diag_t = now
                 try:
-                    total = len(_collect_space_entities(getattr(genv, 'space', None)))
+                    total = len(_collect_space_entities(getattr(genv, "space", None)))
                 except Exception:
                     total = -1
                 try:
-                    cats = getattr(getattr(genv, 'space', None), 'entity_category', None) or {}
-                    brief = ','.join('%s=%d' % (k, len(v)) for k, v in list(cats.items())[:12])
+                    cats = (
+                        getattr(getattr(genv, "space", None), "entity_category", None)
+                        or {}
+                    )
+                    brief = ",".join(
+                        "%s=%d" % (k, len(v)) for k, v in list(cats.items())[:12]
+                    )
                 except Exception:
-                    brief = ''
-                _sys_log('diag match=%s hall=%s ents=%d items=%d track=%d render=%d cats[%s]' %
-                     (in_match, getattr(genv, 'is_in_hall', None), total, len(items),
-                      1 if track_active else 0, 1 if render_on else 0, brief))
+                    brief = ""
+                _sys_log(
+                    "diag match=%s hall=%s ents=%d items=%d track=%d render=%d cats[%s]"
+                    % (
+                        in_match,
+                        getattr(genv, "is_in_hall", None),
+                        total,
+                        len(items),
+                        1 if track_active else 0,
+                        1 if render_on else 0,
+                        brief,
+                    )
+                )
                 for it in items[:4]:
                     try:
-                        _sys_log('diag ent type=%s id=%s dist=%.1f team=%s is_team=%s scr=(%.3f,%.3f)' %
-                             (type(it[1]).__name__, it[2], it[0], it[10], it[11],
-                              it[5][0], it[5][1]))
+                        _sys_log(
+                            "diag ent type=%s id=%s dist=%.1f team=%s is_team=%s scr=(%.3f,%.3f)"
+                            % (
+                                type(it[1]).__name__,
+                                it[2],
+                                it[0],
+                                it[10],
+                                it[11],
+                                it[5][0],
+                                it[5][1],
+                            )
+                        )
                     except Exception:
                         pass
         else:
@@ -4446,15 +5598,14 @@ def _on_story_tick(dt):
         _sys_log(traceback.format_exc())
 
 
-_on_story_tick.__name__ = 'OnEngineViewportUpdate'
-_on_story_tick.__qualname__ = 'OnEngineViewportUpdate'
-
+_on_story_tick.__name__ = "OnEngineViewportUpdate"
+_on_story_tick.__qualname__ = "OnEngineViewportUpdate"
 
 
 def start():
     global _last_apply_seq, _booted, _my_gen
     global _last_hooks, _last_scrub, _warm_until, _last_catalog_check
-    _my_gen = int(getattr(builtins, '_m_generation', 0) or 0)
+    _my_gen = int(getattr(builtins, "_m_generation", 0) or 0)
     if _booted:
         return True
     os.makedirs(IPC_DIR, exist_ok=True)
@@ -4462,10 +5613,12 @@ def start():
     _save_template_cache()
     try:
         import gclient.framework.util.story_tick as st
+
         def OnEngineViewportUpdate(dt):
             return _on_story_tick(dt)
-        OnEngineViewportUpdate.__name__ = 'OnEngineViewportUpdate'
-        OnEngineViewportUpdate.__qualname__ = 'OnEngineViewportUpdate'
+
+        OnEngineViewportUpdate.__name__ = "OnEngineViewportUpdate"
+        OnEngineViewportUpdate.__qualname__ = "OnEngineViewportUpdate"
         st.StoryTick().Add(OnEngineViewportUpdate, 0)
     except Exception:
         _sys_log(traceback.format_exc())
@@ -4497,26 +5650,30 @@ def status():
         statesize = 0
     try:
         head = _read(CATALOG_PATH, CAT_HEAD_SIZE)
-        hc, gc = struct.unpack(CAT_HEAD_FMT, head)[2:4] if head and len(head) == CAT_HEAD_SIZE else (0, 0)
+        hc, gc = (
+            struct.unpack(CAT_HEAD_FMT, head)[2:4]
+            if head and len(head) == CAT_HEAD_SIZE
+            else (0, 0)
+        )
     except Exception:
         hc, gc = 0, 0
     return {
-        'cfg_magic': hex(cfg[IDX_MAGIC]),
-        'flags': hex(int(cfg[IDX_FLAGS])),
-        'render': _flag(cfg, F_RENDER_ENTITIES),
-        'track': _flag(cfg, F_TRACK_VIEW),
-        'flick': False,
-        'menu': _flag(cfg, F_MENU_OPEN),
-        'catalog': catsize,
-        'heroes': hc,
-        'guns': gc,
-        'knife_gids': sum(1 for k, v in _melee_cache.items() if v),
-        'state': statesize,
-        'in_hall': bool(getattr(_bind_genv(), 'is_in_hall', True)),
-        'hooks': _hooks_done,
-        'hero_id': _local_hero_id(),
-        'unlock': _flag(cfg, F_UNLOCK_EFFECTS),
-        'block_report': _flag(cfg, F_BLOCK_REPORT),
+        "cfg_magic": hex(cfg[IDX_MAGIC]),
+        "flags": hex(int(cfg[IDX_FLAGS])),
+        "render": _flag(cfg, F_RENDER_ENTITIES),
+        "track": _flag(cfg, F_TRACK_VIEW),
+        "flick": False,
+        "menu": _flag(cfg, F_MENU_OPEN),
+        "catalog": catsize,
+        "heroes": hc,
+        "guns": gc,
+        "knife_gids": sum(1 for k, v in _melee_cache.items() if v),
+        "state": statesize,
+        "in_hall": bool(getattr(_bind_genv(), "is_in_hall", True)),
+        "hooks": _hooks_done,
+        "hero_id": _local_hero_id(),
+        "unlock": _flag(cfg, F_UNLOCK_EFFECTS),
+        "block_report": _flag(cfg, F_BLOCK_REPORT),
     }
 
 
