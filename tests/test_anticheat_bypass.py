@@ -41,7 +41,7 @@ class RealMember:
 def _sandbox():
     source = Path(__file__).resolve().parents[1] / 'pyexec/bs_runtime.py'
     module = ast.parse(source.read_text(encoding='utf-8-sig'))
-    wanted_assigns = {'_NOOP_CODE', 'BLOCK_WORDS', 'WHITELIST_RPC'}
+    wanted_assigns = {'_NOOP_CODE', 'BLOCK_WORDS', 'WHITELIST_RPC', 'KILL_RPC_METHODS'}
     wanted_funcs = {'_kill_function', '_client_ac_replacement', '_blocked_method'}
     nodes = [n for n in module.body
              if (isinstance(n, ast.Assign)
@@ -106,6 +106,28 @@ class HardKillTests(unittest.TestCase):
         ns = _sandbox()
         self.assertFalse(ns['_blocked_method']('OnAntiCheckEssentialData'))
         self.assertTrue(ns['_blocked_method']('UploadDistanceDiff'))
+
+    def test_every_antiplugin_reason_is_blocked(self):
+        # The extracted anti-cheat surface only ever emits these three reasons.
+        ns = _sandbox()
+        for reason in ('OnRecoilEnter', 'EnvVolumeRGB', 'StoryTickTrace'):
+            self.assertTrue(ns['_blocked_method']('AntiPlugin'),
+                            'AntiPlugin sink must stay blocked for ' + reason)
+        self.assertTrue(ns['_blocked_method']('StoryTickTrace'))
+
+    def test_aim_follow_log_is_killed_at_the_instance(self):
+        ns = _sandbox()
+        self.assertIn('ReportAssistAimFollowLog', ns['KILL_RPC_METHODS'])
+        self.assertIn('ResetAssistAimFollowLogData', ns['KILL_RPC_METHODS'])
+        self.assertTrue(ns['_blocked_method']('ReportAssistAimFollowLog'))
+
+    def test_story_tick_latch_is_armed_not_disarmed(self):
+        # doAdd returns early only when the flag is truthy; False leaves the
+        # AIMUpdate/EspUpdate scan armed for any path that restores doAdd.
+        source = Path(__file__).resolve().parents[1] / 'pyexec/bs_runtime.py'
+        text = source.read_text(encoding='utf-8-sig')
+        self.assertIn('genv.StoryTickTrace = True', text)
+        self.assertNotIn('genv.StoryTickTrace = False', text)
 
 
 if __name__ == '__main__':

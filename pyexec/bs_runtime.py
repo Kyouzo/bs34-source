@@ -1361,6 +1361,8 @@ KILL_RPC_METHODS = (
     "OnUploadJarvisStorage",
     "RequestPermanentBanPublicity",
     "UploadDistanceDiff",
+    "ReportAssistAimFollowLog",
+    "ResetAssistAimFollowLogData",
 )
 
 
@@ -1865,7 +1867,10 @@ def _guard_story_pipeline():
                 safe_doAdd._m_wrapped = True
                 safe_doAdd._m_gen = _my_gen
                 cls.doAdd = safe_doAdd
-        genv.StoryTickTrace = False
+        # doAdd latches on this flag: truthy means it returns before it can
+        # scan gradings[0] for AIMUpdate/EspUpdate. Setting it False leaves the
+        # scan armed for whenever the replaced doAdd is restored.
+        genv.StoryTickTrace = True
         _sys_log("[sys:sec] StoryTick detection neutralized")
     except Exception:
         pass
