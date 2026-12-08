@@ -36,7 +36,7 @@ target_include_directories(bs_overlay PRIVATE
     src/overlay
 )
 target_compile_definitions(bs_overlay PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(bs_overlay PRIVATE d3d11 dxgi d3dcompiler dcomp dwmapi user32 ws2_32)
+target_link_libraries(bs_overlay PRIVATE d3d11 dxgi d3dcompiler dcomp dwmapi user32 ws2_32 d2d1 dwrite dxguid)
 
 # The overlay is manual-mapped: the loader reserves no TLS slot for it, so any
 # compiler-generated loader-TLS access reads a foreign index. `thread_local` is

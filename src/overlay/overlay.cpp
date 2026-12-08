@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include "imgui.h"
 #include "menu_theme.h"
 // capture_overlay / stream-proof removed.
@@ -32,6 +33,16 @@
 #include "esp_geometry.hpp"
 #include "radar_geometry.hpp"
 #include "common/root_hint.hpp"
+
+// Melora D2D UI. The headers are host-free; the bridge itself is textually
+// included further down, once the host seams it binds to exist.
+#include "ui_renderer.hpp"
+#include "ui_state.hpp"
+#include "ui_widgets.hpp"
+#include "ui_textedit.hpp"
+
+// Defined by the bridge below; the teardown paths above its include point use it.
+namespace bsui { void Shutdown(); }
 
 #pragma pack(push, 1)
 // Cfg struct is declared in bs_cfg.hpp (shared with Menu34).
@@ -1209,44 +1220,6 @@ static void ProcessBind()
     CaptureBind(found);
 }
 
-static bool FlagCheck(const char *label, uint32_t flag)
-{
-    bool b = Has(flag);
-    if (CiyEUi::Toggle(label, &b, ImGui::GetContentRegionAvail().x))
-    {
-        SetF(flag, b);
-        return true;
-    }
-
-    return false;
-}
-
-static bool SliderI32(const char *label, int32_t &v, int32_t lo, int32_t hi)
-{
-    int tmp = v;
-    if (CiyEUi::Slider(label, &tmp, lo, hi, "%d"))
-    {
-        v = tmp;
-        g_cfg_dirty = true;
-        return true;
-    }
-
-    return false;
-}
-
-static bool SliderF32(const char *label, float &v, float lo, float hi, const char *fmt)
-{
-    float tmp = v;
-    if (CiyEUi::Slider(label, &tmp, lo, hi, fmt))
-    {
-        v = tmp;
-        g_cfg_dirty = true;
-        return true;
-    }
-
-    return false;
-}
-
 // Inventory wire format: <III> magic/version/count, then CatEntry records.
 // Entry a=type, b=hero/weapon group, c=selection ID, d=selected for auto apply.
 static constexpr uint32_t SKIN_INVENTORY_MAGIC = 0x42534956;
@@ -1448,96 +1421,6 @@ static void ApplyItem(int type, uint32_t item)
         g_cfg.apply_seq = 1;
     g_cfg_dirty = true;
     SaveCfg();
-}
-
-static bool Section(const char *title)
-{
-    ImGui::Dummy(ImVec2(0, 8));
-    if (g_font_big)
-        ImGui::PushFont(g_font_big, 14);
-    ImGui::TextUnformatted(title);
-    if (g_font_big)
-        ImGui::PopFont();
-    ImGui::Dummy(ImVec2(0, 6));
-    return true;
-}
-
-static bool BeginCard(const char *id, const ImVec2 &size)
-{
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.082f, .106f, .145f, 1));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(CiyEUi::Border));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 10.0f));
-    bool r = ImGui::BeginChild(id, ImVec2(size.x, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(2);
-    return r;
-}
-
-static void EndCard()
-{
-    ImGui::EndChild();
-}
-
-static bool TabButton(const char *label, bool active, float width)
-{
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(CiyEUi::Elevated));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(CiyEUi::Elevated));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(active ? CiyEUi::Text : CiyEUi::Muted));
-    const bool pressed = ImGui::Button(label, ImVec2(width, 30));
-    ImGui::PopStyleColor(4);
-    if (active)
-        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x, p.y + 32), ImVec2(p.x + width, p.y + 34), CiyEUi::Accent);
-    return pressed;
-}
-
-static void BindRow(const char *title, int32_t vk, int slot)
-{
-    ImGui::TextUnformatted(title);
-    ImGui::SameLine(std::max(0.f, ImGui::GetContentRegionAvail().x - 110.f));
-    char buf[80];
-    snprintf(buf, sizeof(buf), "%s##b%d", KeyName(vk), slot);
-    if (ImGui::Button(buf, ImVec2(110.0f, 0.0f)))
-        BeginBind(slot);
-}
-
-static ImVec4 ColF(uint32_t v)
-{
-    return ImVec4(((v >> 0) & 0xFF) / 255.0f, ((v >> 8) & 0xFF) / 255.0f,
-                  ((v >> 16) & 0xFF) / 255.0f, ((v >> 24) & 0xFF) / 255.0f);
-}
-
-static uint32_t PackC(const float *c)
-{
-    auto q = [](float x)
-    { return (uint32_t)(std::min(1.0f, std::max(0.0f, x)) * 255.0f + 0.5f); };
-    return q(c[0]) | (q(c[1]) << 8) | (q(c[2]) << 16) | (q(c[3]) << 24);
-}
-
-static bool ColorRow(const char *label, uint32_t &v)
-{
-    float c[4];
-    ImVec4 f = ColF(v);
-    c[0] = f.x;
-    c[1] = f.y;
-    c[2] = f.z;
-    c[3] = f.w;
-    ImGui::PushID(label);
-    ImGui::TextUnformatted(label);
-    ImGui::SameLine(std::max(0.f, ImGui::GetContentRegionAvail().x - 28.f));
-    const bool changed = ImGui::ColorEdit4("##color", c, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
-    ImGui::PopID();
-    if (changed)
-    {
-        v = PackC(c);
-        g_cfg_dirty = true;
-        return true;
-    }
-
-    return false;
 }
 
 static void DrawESP()
@@ -2027,715 +1910,6 @@ static void DrawRadar()
                           ImVec2(center.x + 5.f, center.y + 5.f), IM_COL32(225, 245, 255, 255));
 }
 
-static void DrawESPTab()
-{
-    if (!ImGui::BeginTable("visuals_columns", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX))
-        return;
-    ImGui::TableNextColumn();
-    BeginCard("visuals_elements", ImVec2(0, 0));
-    Section("Player overlay");
-    FlagCheck("Enable ESP", F_ESP);
-    bool radar_on = (g_cfg.reserved & OPT_ESP_RADAR) != 0;
-    if (CiyEUi::Toggle("2D radar (100 m)", &radar_on, ImGui::GetContentRegionAvail().x))
-    {
-        g_cfg.reserved = radar_on ? g_cfg.reserved | OPT_ESP_RADAR : g_cfg.reserved & ~OPT_ESP_RADAR;
-        g_cfg_dirty = true;
-    }
-    ImGui::Dummy(ImVec2(0, 8));
-    FlagCheck("Bounding box", F_ESP_BOX);
-    FlagCheck("Skeleton", F_ESP_SKELETON);
-    FlagCheck("Snapline", F_ESP_LINE);
-    int line_origin = int(g_cfg.esp_style & ESP_LINE_ORIGIN_MASK);
-    if (line_origin > 2)
-        line_origin = 0;
-    ImGui::TextUnformatted("Line origin");
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##line_origin", &line_origin, "Bottom\0Top\0Mid\0"))
-    {
-        g_cfg.esp_style = (g_cfg.esp_style & ~ESP_LINE_ORIGIN_MASK) | uint32_t(line_origin);
-        g_cfg_dirty = true;
-    }
-    bool arrows = (g_cfg.esp_style & ESP_OFFSCREEN_ARROW) != 0;
-    if (CiyEUi::Toggle("Offscreen arrows", &arrows, ImGui::GetContentRegionAvail().x))
-    {
-        g_cfg.esp_style = arrows ? g_cfg.esp_style | ESP_OFFSCREEN_ARROW : g_cfg.esp_style & ~ESP_OFFSCREEN_ARROW;
-        g_cfg_dirty = true;
-    }
-    FlagCheck("Player name", F_ESP_NAME);
-    FlagCheck("Weapon name", F_ESP_GUN);
-    FlagCheck("Distance", F_ESP_DISTANCE);
-    FlagCheck("Health bar", F_ESP_HEALTH);
-    FlagCheck("Armor bar", F_ESP_ARMOR);
-    FlagCheck("Head marker", F_ESP_HEADDOT);
-    FlagCheck("Enemy counter", F_ESP_COUNT);
-    EndCard();
-    ImGui::TableNextColumn();
-    BeginCard("visuals_filters", ImVec2(0, 0));
-    Section("Target filters");
-    FlagCheck("Show teammates", F_ESP_TEAM);
-    FlagCheck("Visibility check", F_ESP_VISIBLE);
-    SliderI32("Maximum distance", g_cfg.esp_max_dist, 50, 2000);
-    EndCard();
-    ImGui::Dummy(ImVec2(0, 12));
-    BeginCard("visuals_style", ImVec2(0, 0));
-    Section("Overlay style");
-    FlagCheck("Corner boxes", F_ESP_CORNER);
-    FlagCheck("Box outline", F_ESP_OUTLINE);
-    FlagCheck("Box fill", F_ESP_FILLED);
-    FlagCheck("Health gradient", F_ESP_GRADIENT);
-    FlagCheck("Text shadow", F_ESP_SHADOW);
-    SliderF32("Line thickness", g_cfg.box_thickness, 0.5f, 5.f, "%.1f px");
-    EndCard();
-    ImGui::Dummy(ImVec2(0, 12));
-    BeginCard("visuals_colors", ImVec2(0, 0));
-    if (ImGui::CollapsingHeader("Overlay colors"))
-    {
-        ColorRow("Box visible", g_cfg.col_box);
-        ColorRow("Box hidden", g_cfg.col_box_hidden);
-        ColorRow("Skeleton", g_cfg.col_skel);
-        ColorRow("Snapline", g_cfg.col_line);
-        ColorRow("Player name", g_cfg.col_name);
-        ColorRow("Weapon name", g_cfg.col_gun);
-        ColorRow("Distance", g_cfg.col_dist);
-        ColorRow("Health", g_cfg.col_health);
-        ColorRow("Armor", g_cfg.col_armor);
-        ColorRow("Head marker", g_cfg.col_headdot);
-        ColorRow("Teammates", g_cfg.col_team);
-        ColorRow("Bots", g_cfg.col_monster);
-        ColorRow("Counter", g_cfg.col_count);
-        if (ImGui::Button("Reset colors", ImVec2(150, 26)))
-        {
-            g_cfg.col_box = IM_COL32(96, 235, 155, 240);
-            g_cfg.col_box_hidden = IM_COL32(240, 90, 90, 235);
-            g_cfg.col_team = IM_COL32(90, 170, 255, 220);
-            g_cfg.col_monster = IM_COL32(255, 200, 80, 235);
-            g_cfg.col_skel = IM_COL32(96, 235, 155, 235);
-            g_cfg.col_line = IM_COL32(89, 113, 162, 190);
-            g_cfg.col_name = IM_COL32(236, 237, 241, 255);
-            g_cfg.col_gun = IM_COL32(214, 216, 222, 235);
-            g_cfg.col_dist = IM_COL32(200, 205, 215, 240);
-            g_cfg.col_health = IM_COL32(96, 235, 155, 240);
-            g_cfg.col_armor = IM_COL32(80, 180, 255, 240);
-            g_cfg.col_headdot = IM_COL32(255, 255, 255, 235);
-            g_cfg.col_count = IM_COL32(96, 235, 155, 255);
-            g_cfg_dirty = true;
-        }
-    }
-    EndCard();
-    ImGui::EndTable();
-}
-
-static void DrawAimTab()
-{
-    if (!ImGui::BeginTable("aim_columns", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX))
-        return;
-    ImGui::TableNextColumn();
-    BeginCard("aim_targeting", ImVec2(0, 0));
-    Section("Targeting");
-    FlagCheck("Enable aim", F_AIM);
-    int aim_mode = (g_cfg.reserved & OPT_AIM_SILENT) ? 1 : 0;
-    ImGui::TextUnformatted("Aim mode");
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##aim_mode", &aim_mode, "Aimbot\0Silent Aim\0"))
-    {
-        g_cfg.reserved = aim_mode ? g_cfg.reserved | OPT_AIM_SILENT : g_cfg.reserved & ~OPT_AIM_SILENT;
-        g_cfg_dirty = true;
-    }
-    ImGui::Dummy(ImVec2(0, 8));
-    SliderF32("Field of view", g_cfg.aim_fov, 1.f, 180.f, "%.1f deg");
-    SliderF32("Maximum distance", g_cfg.aim_max_dist, 10.f, 2000.f, "%.0f m");
-    const char *bone_names[] = {"Head", "Neck", "Body"};
-    const uint32_t bone_flags[] = {OPT_AIM_HEAD, OPT_AIM_NECK, OPT_AIM_BODY};
-    uint32_t bone_mask = g_cfg.reserved & OPT_AIM_BONE_MASK;
-    if (!bone_mask)
-        bone_mask = OPT_AIM_HEAD;
-    std::string selected;
-    for (int i = 0; i < 3; ++i)
-        if (bone_mask & bone_flags[i])
-        {
-            if (!selected.empty())
-                selected += " + ";
-            selected += bone_names[i];
-        }
-    ImGui::TextUnformatted("Aim points");
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##aim_points", selected.c_str()))
-    {
-        for (int i = 0; i < 3; ++i)
-        {
-            const bool on = (bone_mask & bone_flags[i]) != 0;
-            if (ImGui::Selectable(bone_names[i], on, ImGuiSelectableFlags_NoAutoClosePopups))
-            {
-                const uint32_t next = bone_mask ^ bone_flags[i];
-                if (next)
-                {
-                    bone_mask = next;
-                    g_cfg.reserved = (g_cfg.reserved & ~OPT_AIM_BONE_MASK) | OPT_AIM_BONES_SET | next;
-                    g_cfg.flags &= ~F_AIM_MULTIPOINT;
-                    g_cfg_dirty = true;
-                }
-            }
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::Dummy(ImVec2(0, 8));
-    FlagCheck("Visible targets only", F_AIM_VISIBLE);
-    FlagCheck("Allow teammates", F_AIM_TEAM);
-    bool skip = (g_cfg.reserved & OPT_AIM_IGNORE_KNOCKED) != 0;
-    if (CiyEUi::Toggle("Ignore knocked targets", &skip, ImGui::GetContentRegionAvail().x))
-    {
-        if (skip)
-            g_cfg.reserved |= OPT_AIM_IGNORE_KNOCKED;
-        else
-            g_cfg.reserved &= ~OPT_AIM_IGNORE_KNOCKED;
-        g_cfg_dirty = true;
-    }
-    FlagCheck("Show FOV circle", F_AIM_FOV_CIRCLE);
-    ColorRow("FOV color", g_cfg.col_fov);
-    EndCard();
-    ImGui::Dummy(ImVec2(0, 12));
-    BeginCard("aim_activation", ImVec2(0, 0));
-    Section("Activation");
-    BindRow("Aim key", g_cfg.aim_key, 1);
-    bool toggle = OptAimToggle();
-    if (CiyEUi::Toggle("Toggle activation", &toggle, ImGui::GetContentRegionAvail().x))
-        SetOptAimToggle(toggle);
-    if (g_bind_slot == 1)
-        ImGui::TextDisabled("Press a key to assign...");
-    EndCard();
-    ImGui::TableNextColumn();
-    BeginCard("aim_tracking", ImVec2(0, 0));
-    const bool silent = (g_cfg.reserved & OPT_AIM_SILENT) != 0;
-    Section(silent ? "Shot targeting" : "Tracking & motion");
-    if (silent)
-        ImGui::TextWrapped("Shot direction only. Camera stays unchanged.");
-    else
-    {
-        SliderF32("Tracking smooth", g_cfg.aim_smooth, 0.01f, 1.f, "%.2f");
-        FlagCheck("Humanize path", F_AIM_HUMANIZE);
-        ImGui::BeginDisabled(!Has(F_AIM_HUMANIZE));
-        SliderF32("Human smoothing", g_cfg.human_smooth, 0.01f, 1.f, "%.2f");
-        ImGui::EndDisabled();
-    }
-    FlagCheck("Movement prediction", F_AIM_PREDICT);
-    EndCard();
-    ImGui::Dummy(ImVec2(0, 12));
-    BeginCard("aim_recoil", ImVec2(0, 0));
-    Section("NO RECOIL");
-    FlagCheck("Enable", F_RECOIL);
-    Section("RCS");
-    {
-        bool rcs = g_cfg.humanize > 0.0f;
-        if (CiyEUi::Toggle("Enable##rcs", &rcs, ImGui::GetContentRegionAvail().x))
-        {
-            g_cfg.humanize = rcs ? 1.0f : 0.0f;
-            g_cfg_dirty = true;
-        }
-    }
-    EndCard();
-    ImGui::EndTable();
-}
-
-static void DrawGunPane(const char *table_id, const std::vector<uint32_t> &ids, int &sel, int apply_type)
-{
-    if (ids.empty())
-    {
-        ImGui::TextDisabled("No skins");
-        return;
-    }
-    sel = std::clamp(sel, 0, (int)ids.size() - 1);
-    if (!ImGui::BeginTable(table_id, 2, ImGuiTableFlags_SizingStretchProp))
-        return;
-    ImGui::TableSetupColumn("categories", ImGuiTableColumnFlags_WidthFixed, 175);
-    ImGui::TableSetupColumn("skins", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableNextColumn();
-    ImGui::BeginChild("categories", ImVec2(0, 0), ImGuiChildFlags_None);
-    for (size_t i = 0; i < ids.size(); ++i)
-    {
-        auto found = g_gun_label.find(ids[i]);
-        std::string label = found != g_gun_label.end() ? found->second : "Weapon";
-        if (apply_type == 3)
-        {
-            switch (ids[i] / 100)
-            {
-            case 201:
-                label = "Dagger & blades";
-                break;
-            case 202:
-                label = "Axe & claymore";
-                break;
-            case 203:
-                label = "Katana";
-                break;
-            case 206:
-                label = "Bat & club";
-                break;
-            case 207:
-                label = "Butterfly knife";
-                break;
-            case 210:
-                label = "Artifacts";
-                break;
-            }
-        }
-        else
-        {
-            const auto split = label.find(" - ");
-            if (split != std::string::npos)
-                label.resize(split);
-        }
-        ImGui::PushID((int)i);
-        if (ImGui::Selectable(label.c_str(), sel == (int)i, 0, ImVec2(0, 32)))
-            sel = (int)i;
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-    ImGui::TableNextColumn();
-    ImGui::BeginChild("skin_list", ImVec2(0, 0), ImGuiChildFlags_None);
-    const bool artifact = apply_type == 3 && ids[(size_t)sel] / 100 == 210;
-    auto found = g_gun_skins.find(ids[(size_t)sel]);
-    std::vector<int> filtered_indices;
-    if (found != g_gun_skins.end())
-    {
-        filtered_indices.reserve(found->second.size());
-        for (int index : found->second)
-        {
-            const auto &entry = g_guns[(size_t)index];
-            const std::string name = NameOf(entry);
-            if (ContainsNoCase(name, g_search))
-            {
-                filtered_indices.push_back(index);
-            }
-        }
-    }
-    if (!filtered_indices.empty())
-    {
-        ImGuiListClipper clipper;
-        clipper.Begin((int)filtered_indices.size());
-        while (clipper.Step())
-        {
-            for (int k = clipper.DisplayStart; k < clipper.DisplayEnd; ++k)
-            {
-                int index = filtered_indices[k];
-                const auto &entry = g_guns[(size_t)index];
-                const std::string name = NameOf(entry);
-                ImGui::PushID(index);
-                const float row_y = ImGui::GetCursorPosY(), width = ImGui::GetContentRegionAvail().x;
-                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(80.f, width - 84));
-                ImGui::BeginGroup();
-                const bool equipped = std::any_of(g_skin_inventory.begin(), g_skin_inventory.end(), [&](const CatEntry &saved)
-                                                  { return saved.a == static_cast<uint32_t>(apply_type) && saved.c == entry.a; });
-                ImGui::BeginDisabled(artifact);
-                if (ImGui::Selectable(name.c_str(), equipped, 0, ImVec2(std::max(80.f, width - 84), 0)))
-                    ApplyItem(apply_type, entry.a);
-                ImGui::EndDisabled();
-                ImGui::EndGroup();
-                ImGui::PopTextWrapPos();
-                const float text_end = ImGui::GetCursorPosY();
-                ImGui::SetCursorPos(ImVec2(std::max(0.f, width - 70), row_y + 4));
-                ImGui::BeginDisabled(artifact);
-                if (ImGui::Button("Apply", ImVec2(66, 30)))
-                    ApplyItem(apply_type, entry.a);
-                ImGui::EndDisabled();
-                ImGui::SetCursorPosY(std::max(row_y + 56, text_end + 8));
-                ImGui::Separator();
-                ImGui::PopID();
-            }
-        }
-        clipper.End();
-    }
-    else
-    {
-        ImGui::TextDisabled("No results");
-    }
-    ImGui::EndChild();
-    ImGui::EndTable();
-}
-
-static uint32_t g_skin_hero_cfg = 0;
-
-static uint32_t g_skin_knife_cfg = 0;
-
-static uint32_t g_skin_weapon_cfg = 0;
-
-static int FindIdIndex(const std::vector<uint32_t> &ids, uint32_t item)
-{
-    if (!item)
-        return -1;
-    for (size_t i = 0; i < ids.size(); ++i)
-    {
-        if (ids[i] == item)
-            return (int)i;
-    }
-
-    return -1;
-}
-
-static int FindHeroSkinSel(uint32_t item)
-{
-    if (!item)
-        return -1;
-    for (size_t i = 0; i < g_heroes.size(); ++i)
-    {
-        if (g_heroes[i].c == item)
-        {
-            int idx = FindIdIndex(g_hero_ids, g_heroes[i].a);
-            if (idx >= 0)
-                return idx;
-        }
-    }
-
-    return -1;
-}
-
-static int FindGunSkinSel(const std::vector<uint32_t> &gunIds, uint32_t item)
-{
-    if (!item)
-        return -1;
-    for (size_t gi = 0; gi < gunIds.size(); ++gi)
-    {
-        auto it = g_gun_skins.find(gunIds[gi]);
-        if (it == g_gun_skins.end())
-            continue;
-        for (int idx : it->second)
-        {
-            if (g_guns[(size_t)idx].a == item)
-                return (int)gi;
-        }
-    }
-
-    return -1;
-}
-
-static void SyncSkinSelections()
-{
-    if (g_cfg.skin_hero_item && g_cfg.skin_hero_item != g_skin_hero_cfg)
-    {
-        int i = FindHeroSkinSel(g_cfg.skin_hero_item);
-        if (i >= 0)
-            g_hero_sel = i;
-        g_skin_hero_cfg = g_cfg.skin_hero_item;
-    }
-
-    if (g_cfg.skin_knife_item && g_cfg.skin_knife_item != g_skin_knife_cfg)
-    {
-        int i = FindGunSkinSel(g_knife_ids, g_cfg.skin_knife_item);
-        if (i >= 0)
-            g_knife_sel = i;
-        g_skin_knife_cfg = g_cfg.skin_knife_item;
-    }
-
-    if (g_cfg.skin_gun_item && g_cfg.skin_gun_item != g_skin_weapon_cfg)
-    {
-        int i = FindGunSkinSel(g_weapon_ids, g_cfg.skin_gun_item);
-        if (i >= 0)
-            g_weapon_sel = i;
-        g_skin_weapon_cfg = g_cfg.skin_gun_item;
-    }
-}
-
-static void DrawSkinInventory()
-{
-    if (g_skin_inventory.empty())
-    {
-        ImGui::TextDisabled("Empty");
-        return;
-    }
-    int remove_index = -1;
-    size_t visible = 0;
-    const float height = std::max(120.f, ImGui::GetContentRegionAvail().y);
-    if (ImGui::BeginTable("inventorylist", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH, ImVec2(0, height)))
-    {
-        ImGui::TableSetupColumn("Skin", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 74);
-        for (size_t i = 0; i < g_skin_inventory.size(); ++i)
-        {
-            const CatEntry entry = g_skin_inventory[i];
-            const std::string name = NameOf(entry);
-            if (!ContainsNoCase(name, g_search))
-                continue;
-            ++visible;
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::TableNextRow(ImGuiTableRowFlags_None, 60);
-            ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", name.c_str());
-            ImGui::TableNextColumn();
-            ImGui::BeginDisabled(!g_inventory_writable);
-            if (ImGui::Button("Remove", ImVec2(68, 28)))
-                remove_index = static_cast<int>(i);
-            ImGui::EndDisabled();
-            ImGui::PopID();
-        }
-        if (!visible)
-        {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextDisabled("No results");
-        }
-        ImGui::EndTable();
-    }
-    // Defer mutations until no table row references the saved vector.
-    if (remove_index >= 0)
-    {
-        const CatEntry removed = g_skin_inventory[static_cast<size_t>(remove_index)];
-        auto entries = g_skin_inventory;
-        entries.erase(entries.begin() + remove_index);
-        if (SaveSkinInventory(entries))
-        {
-            uint32_t *last = removed.a == 1 ? &g_cfg.skin_hero_item : removed.a == 2 ? &g_cfg.skin_gun_item
-                                                                                     : &g_cfg.skin_knife_item;
-            if (*last == removed.c)
-            {
-                *last = 0;
-                g_cfg_dirty = true;
-                SaveCfg();
-            }
-        }
-    }
-}
-
-static void DrawSkinTab()
-{
-    LoadSkinInventory();
-    MigrateSkinInventory();
-    if (!g_catalog_ready)
-    {
-        ImGui::TextDisabled("Catalog not loaded.");
-        if (ImGui::Button("Load catalog"))
-            LoadCatalog();
-    }
-
-    if (g_catalog_ready)
-        SyncSkinSelections();
-    uint32_t cur = g_state.local_hero_id;
-    bool cur_known = cur != 0 && g_hero_skins.find(cur) != g_hero_skins.end();
-    ImGui::SetNextItemWidth(std::max(180.f, ImGui::GetContentRegionAvail().x - 132.f));
-    ImGui::InputTextWithHint("##search", "Search skin name", g_search, sizeof(g_search));
-    ImGui::SameLine();
-    if (ImGui::Button("Reload catalog", ImVec2(122, 0)))
-        LoadCatalog();
-    bool only = Has(F_SKIN_CURRENT);
-    if (CiyEUi::Toggle("Current hero only", &only))
-        SetF(F_SKIN_CURRENT, only);
-    ImGui::SameLine();
-    bool auto_apply = g_cfg.auto_skin != 0;
-    if (CiyEUi::Toggle("Auto apply saved skins", &auto_apply))
-    {
-        g_cfg.auto_skin = auto_apply ? 1u : 0u;
-        g_cfg_dirty = true;
-        SaveCfg();
-    }
-    if (!g_inventory_error.empty())
-    {
-        ImGui::TextWrapped("%s", g_inventory_error.c_str());
-        if (ImGui::Button("Retry Inventory load"))
-            LoadSkinInventory(true);
-    }
-    ImGui::Spacing();
-    std::vector<uint32_t> ids;
-    ids.reserve(g_hero_ids.size());
-    for (uint32_t id : g_hero_ids)
-    {
-        if (only && cur_known && id != cur)
-            continue;
-        ids.push_back(id);
-    }
-
-    if (only && cur_known && ids.empty())
-        ids.push_back(cur);
-    if (ids.empty())
-        ids = g_hero_ids;
-    if (g_hero_sel < 0)
-        g_hero_sel = 0;
-    if (!ids.empty() && (size_t)g_hero_sel >= ids.size())
-        g_hero_sel = 0;
-    if (only && cur_known)
-    {
-        for (size_t i = 0; i < ids.size(); ++i)
-        {
-            if (ids[i] == cur)
-            {
-                g_hero_sel = (int)i;
-                break;
-            }
-        }
-    }
-
-    static int skin_page = 0;
-    const char *skin_tabs[] = {"Characters", "Knives", "Guns", "Inventory"};
-    const float tab_width = (ImGui::GetContentRegionAvail().x - 24.f) / 4.f;
-    for (int i = 0; i < 4; ++i)
-    {
-        if (i)
-            ImGui::SameLine(0, 8);
-        if (TabButton(skin_tabs[i], skin_page == i, tab_width))
-            skin_page = i;
-    }
-    ImGui::Dummy(ImVec2(0, 12));
-    {
-        if (skin_page == 0)
-        {
-            if (only && !cur_known)
-            {
-                ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.25f, 1.0f),
-                                   "Hero unavailable");
-            }
-
-            if (ImGui::BeginTable("herotbl", 2, ImGuiTableFlags_SizingStretchProp))
-            {
-                ImGui::TableSetupColumn("heroes", ImGuiTableColumnFlags_WidthFixed, 175.0f);
-                ImGui::TableSetupColumn("skins", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.075f, .075f, .085f, 1.f));
-                ImGui::BeginChild("herolist", ImVec2(0, 0), ImGuiChildFlags_None);
-                ImGui::PopStyleColor();
-                std::vector<int> filtered_heroes;
-                filtered_heroes.reserve(ids.size());
-                for (size_t i = 0; i < ids.size(); ++i)
-                {
-                    uint32_t id = ids[i];
-                    auto it = g_hero_skins.find(id);
-                    const CatEntry *first = nullptr;
-                    if (it != g_hero_skins.end() && !it->second.empty())
-                        first = &g_heroes[(size_t)it->second[0]];
-                    std::string label = HeroLabel(id, first);
-                    if (ContainsNoCase(label, g_search))
-                    {
-                        filtered_heroes.push_back((int)i);
-                    }
-                }
-
-                ImGuiListClipper h_clipper;
-                h_clipper.Begin((int)filtered_heroes.size());
-                while (h_clipper.Step())
-                {
-                    for (int k = h_clipper.DisplayStart; k < h_clipper.DisplayEnd; ++k)
-                    {
-                        int i = filtered_heroes[k];
-                        uint32_t id = ids[(size_t)i];
-                        auto it = g_hero_skins.find(id);
-                        const CatEntry *first = nullptr;
-                        if (it != g_hero_skins.end() && !it->second.empty())
-                            first = &g_heroes[(size_t)it->second[0]];
-                        std::string label = HeroLabel(id, first);
-                        char full[160];
-                        snprintf(full, sizeof(full), "%s##h%u", label.c_str(), id);
-                        ImGui::PushID(i);
-                        if (ImGui::Selectable(full, i == g_hero_sel, 0, ImVec2(0, 22)))
-                            g_hero_sel = i;
-                        ImGui::PopID();
-                    }
-                }
-
-                h_clipper.End();
-                ImGui::EndChild();
-                ImGui::TableNextColumn();
-                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.075f, .075f, .085f, 1.f));
-                ImGui::BeginChild("heroskins", ImVec2(0, 0), ImGuiChildFlags_None);
-                ImGui::PopStyleColor();
-                uint32_t sel_id = 0;
-                if (g_hero_sel >= 0 && (size_t)g_hero_sel < ids.size())
-                    sel_id = ids[(size_t)g_hero_sel];
-                std::vector<int> filtered_hskins;
-                if (sel_id)
-                {
-                    auto itmap = g_hero_skins.find(sel_id);
-                    if (itmap != g_hero_skins.end())
-                    {
-                        for (int idx : itmap->second)
-                        {
-                            const auto &e = g_heroes[(size_t)idx];
-                            std::string name = NameOf(e);
-                            if (name.empty())
-                                name = "Default skin";
-                            if (ContainsNoCase(name, g_search))
-                            {
-                                filtered_hskins.push_back(idx);
-                            }
-                        }
-                    }
-                }
-
-                if (!filtered_hskins.empty())
-                {
-                    ImGuiListClipper hs_clipper;
-                    hs_clipper.Begin((int)filtered_hskins.size());
-                    while (hs_clipper.Step())
-                    {
-                        for (int k = hs_clipper.DisplayStart; k < hs_clipper.DisplayEnd; ++k)
-                        {
-                            int idx = filtered_hskins[k];
-                            const auto &e = g_heroes[(size_t)idx];
-                            std::string name = NameOf(e);
-                            if (name.empty())
-                                name = "Default skin";
-                            ImGui::PushID(idx);
-                            const bool equipped = std::any_of(g_skin_inventory.begin(), g_skin_inventory.end(), [&](const CatEntry &saved)
-                                                              { return saved.a == 1 && saved.c == e.c; });
-                            const float skin_width = std::max(80.f, ImGui::GetContentRegionAvail().x - 70.f);
-                            if (ImGui::Selectable(name.c_str(), equipped, 0, ImVec2(skin_width, 0)))
-                                ApplyItem(1, e.c);
-                            ImGui::SameLine(ImGui::GetContentRegionAvail().x - 62.0f);
-                            if (ImGui::Button("Apply", ImVec2(58, 0)))
-                                ApplyItem(1, e.c);
-                            ImGui::PopID();
-                        }
-                    }
-
-                    hs_clipper.End();
-                }
-                else if (sel_id)
-                {
-                    ImGui::TextDisabled("No results");
-                }
-
-                uint32_t restore_model = 0;
-                auto itdef = g_hero_skins.find(sel_id);
-                if (itdef != g_hero_skins.end())
-                {
-                    for (int idx : itdef->second)
-                    {
-                        const auto &e = g_heroes[(size_t)idx];
-                        if (e.b == 0)
-                        {
-                            restore_model = e.c;
-                            break;
-                        }
-                    }
-
-                    if (!restore_model && !itdef->second.empty())
-                        restore_model = g_heroes[(size_t)itdef->second[0]].c;
-                }
-
-                if (restore_model)
-                {
-                    if (ImGui::Button("Restore default model", ImVec2(180, 0)))
-                        ApplyItem(1, restore_model);
-                }
-
-                ImGui::EndChild();
-                ImGui::EndTable();
-            }
-        }
-
-        if (skin_page == 1)
-        {
-            DrawGunPane("knifetbl", g_knife_ids, g_knife_sel, 3);
-        }
-
-        if (skin_page == 2)
-        {
-            DrawGunPane("weapontbl", g_weapon_ids, g_weapon_sel, 2);
-        }
-
-        if (skin_page == 3)
-        {
-            DrawSkinInventory();
-        }
-    }
-}
-
 static DWORD WINAPI UnloadWorker(LPVOID)
 {
     Sleep(100);
@@ -2747,6 +1921,9 @@ static DWORD WINAPI UnloadWorker(LPVOID)
 
     MH_DisableHook(MH_ALL_HOOKS);
     MH_Uninitialize();
+    // Release the D2D renderer first: it holds device-bound resources and must
+    // not outlive the D3D device it was created from.
+    bsui::Shutdown();
     if (g_imgui_ready)
     {
         ImGui_ImplDX11_Shutdown();
@@ -2808,6 +1985,8 @@ static void SafeExitCheatAndGame()
     }
     MH_DisableHook(MH_ALL_HOOKS);
     MH_Uninitialize();
+    // Same ordering as the unload path: free the D2D renderer before the device.
+    bsui::Shutdown();
     if (g_imgui_ready)
     {
         ImGui_ImplDX11_Shutdown();
@@ -2866,70 +2045,6 @@ static void UnloadOverlay()
     HANDLE t = CreateThread(nullptr, 0, UnloadWorker, nullptr, 0, nullptr);
     if (t)
         CloseHandle(t);
-}
-
-static void DrawSettingsTab()
-{
-    if (!ImGui::BeginTable("settings_columns", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX))
-        return;
-    ImGui::TableNextColumn();
-    BeginCard("settings_general", ImVec2(0, 0));
-    Section("Configuration");
-    BindRow("Menu key", g_cfg.menu_key, 3);
-    if (g_bind_slot == 3)
-        ImGui::TextDisabled("Press a key to assign...");
-    ImGui::Dummy(ImVec2(0, 12));
-    if (ImGui::Button("Save configuration", ImVec2(-1, 34)))
-        SaveConfiguration();
-    if (!g_cfg_error.empty())
-        ImGui::TextWrapped("%s", g_cfg_error.c_str());
-    ImGui::Dummy(ImVec2(0, 12));
-    if (ImGui::Button("Reset to defaults", ImVec2(-1, 32)))
-        ResetCfg();
-    EndCard();
-    ImGui::Dummy(ImVec2(0, 12));
-    BeginCard("settings_appearance", ImVec2(0, 0));
-    Section("Appearance");
-    const char *themes[] = {"Purple", "Crimson", "Cyan", "Emerald", "Mono"};
-    int theme = g_cfg.pad[0] == CFG_UI_TAG && g_cfg.pad[1] <= 4 ? static_cast<int>(g_cfg.pad[1]) : 2;
-    ImGui::TextUnformatted("Accent color");
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##accent", &theme, themes, 5))
-    {
-        g_cfg.pad[0] = CFG_UI_TAG;
-        g_cfg.pad[1] = theme;
-        g_cfg_dirty = true;
-        ApplyMenuPreferences();
-    }
-    bool reduced = g_cfg.pad[0] == CFG_UI_TAG && g_cfg.pad[2] != 0;
-    if (CiyEUi::Toggle("Reduced motion", &reduced, ImGui::GetContentRegionAvail().x))
-    {
-        g_cfg.pad[0] = CFG_UI_TAG;
-        g_cfg.pad[1] = theme;
-        g_cfg.pad[2] = reduced ? 1u : 0u;
-        g_cfg_dirty = true;
-        ApplyMenuPreferences();
-    }
-    EndCard();
-    ImGui::TableNextColumn();
-    BeginCard("settings_protection", ImVec2(0, 0));
-    Section("Protection");
-    FlagCheck("Block reports", F_BLOCK_REPORT);
-    FlagCheck("Unlock effects", F_UNLOCK_EFFECTS);
-    FlagCheck("Force killfx", F_FORCE_KILLFX);
-    EndCard();
-    ImGui::Dummy(ImVec2(0, 12));
-    BeginCard("settings_session", ImVec2(0, 0));
-    Section("Session controls");
-    if (ImGui::Button("Unload overlay", ImVec2(-1, 34)))
-        UnloadOverlay();
-    ImGui::Dummy(ImVec2(0, 8));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(CiyEUi::Danger));
-    if (ImGui::Button("Safe exit", ImVec2(-1, 34)))
-        SafeExitCheatAndGame();
-    ImGui::PopStyleColor();
-    EndCard();
-    ImGui::EndTable();
 }
 
 // ---------------------------------------------------------------- Python tab
@@ -3108,117 +2223,13 @@ static void PySubmit()
     }
 }
 
-static bool BeginPane(const char *id, float height)
-{
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.082f, .106f, .145f, 1));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(CiyEUi::Border));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 10.0f));
-    const bool open = ImGui::BeginChild(id, ImVec2(0, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(2);
-    return open;
-}
-
-static void DrawPythonTab()
-{
-    PyPollBridge();
-
-    const float avail_y = ImGui::GetContentRegionAvail().y;
-    const float gap = 10.f;
-    const float btn_h = 30.f;
-    float script_h = std::max(150.f, avail_y * 0.44f);
-    script_h = std::min(script_h, std::max(150.f, avail_y - 220.f));
-
-    BeginPane("py_editor", script_h);
-    Section("Script");
-    ImGui::TextDisabled("Runs in-process through PyRun_StringFlags. Ctrl+Enter submits.");
-    ImGui::Dummy(ImVec2(0, 4));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(.055f, .071f, .098f, 1));
-    const float editor_h = std::max(48.f, ImGui::GetContentRegionAvail().y - btn_h - 8.f);
-    ImGui::InputTextMultiline("##py_source", g_py_script, sizeof(g_py_script),
-                              ImVec2(-1, editor_h), ImGuiInputTextFlags_AllowTabInput);
-    ImGui::PopStyleColor();
-    const bool ctrl_enter = ImGui::IsItemActive() && ImGui::GetIO().KeyCtrl &&
-                            ImGui::IsKeyPressed(ImGuiKey_Enter, false);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(CiyEUi::Accent));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.76f, .68f, 1, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(.66f, .58f, .92f, 1));
-    const bool running = g_py_state == PyRunning;
-    ImGui::BeginDisabled(running);
-    const bool run = ImGui::Button("Run script", ImVec2(126, btn_h)) ||
-                     (ctrl_enter && !running);
-    ImGui::EndDisabled();
-    ImGui::PopStyleColor(3);
-    ImGui::SameLine();
-    if (ImGui::Button("Clear", ImVec2(90, btn_h)))
-        g_py_script[0] = 0;
-    ImGui::SameLine();
-    if (running && ImGui::Button("Stop watching", ImVec2(132, btn_h)))
-    {
-        g_py_state = PyDetached;
-        g_py_scroll = true;
-    }
-    if (running)
-        ImGui::SameLine();
-    char state_buf[48];
-    const char *state = "idle";
-    ImVec4 state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Muted);
-    if (g_py_state == PyRunning)
-    {
-        snprintf(state_buf, sizeof(state_buf), "running %.0fs",
-                 ImGui::GetTime() - g_py_submit_time);
-        state = state_buf;
-        state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Accent);
-    }
-    else if (g_py_state == PyDone)
-    {
-        state = "done";
-        state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Text);
-    }
-    else if (g_py_state == PyFailed)
-    {
-        state = "failed";
-        state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Danger);
-    }
-    else if (g_py_state == PyDetached)
-    {
-        state = "detached";
-        state_col = ImGui::ColorConvertU32ToFloat4(CiyEUi::Muted);
-    }
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 7.f);
-    ImGui::TextColored(state_col, "%s", state);
-    ImGui::EndChild();
-
-    ImGui::Dummy(ImVec2(0, gap));
-    Section("Output");
-    const float console_h = std::max(90.f, avail_y - script_h - gap - 34.f - btn_h - 14.f);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.055f, .071f, .098f, 1));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(CiyEUi::Border));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
-    ImGui::BeginChild("py_console", ImVec2(0, console_h), ImGuiChildFlags_Borders);
-    ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(2);
-    ImGui::TextUnformatted(g_py_out[0] ? g_py_out : "(no output)");
-    if (g_py_scroll)
-    {
-        ImGui::SetScrollY(ImGui::GetScrollMaxY());
-        g_py_scroll = false;
-    }
-    ImGui::EndChild();
-    ImGui::Dummy(ImVec2(0, 4));
-    if (ImGui::Button("Copy output", ImVec2(126, btn_h)))
-        ImGui::SetClipboardText(g_py_out[0] ? g_py_out : "");
-    ImGui::SameLine();
-    if (ImGui::Button("Clear output", ImVec2(126, btn_h)))
-        g_py_out[0] = 0;
-
-    if (run)
-        PySubmit();
-}
+// ---------------------------------------------------------------------------
+// D2D menu. Included here because the menu shell calls the host bind capture
+// (BeginBind / KeyName) and the bridge binds every host seam above: config,
+// catalog, inventory, Python buffers and the WndProc queues.
+// ---------------------------------------------------------------------------
+#include "ui_menu.hpp"
+#include "ui_bridge.hpp"
 
 static double next_catalog_check = 0;
 
@@ -3239,87 +2250,7 @@ static void DrawMenu()
         }
     }
     ProcessBind();
-    auto &io = ImGui::GetIO();
-    // Focus gate: dim the game behind the menu.
-    ImGui::GetBackgroundDrawList()->AddRectFilled(
-        ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 140));
-    const float max_w = std::max(640.f, io.DisplaySize.x - 24.f);
-    const float max_h = std::max(420.f, io.DisplaySize.y - 24.f);
-    ImGui::SetNextWindowSize(ImVec2(std::min(960.f, max_w), std::min(680.f, max_h)), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(820.f, max_w), std::min(560.f, max_h)), ImVec2(max_w, max_h));
-    if (g_reset_menu_pos)
-    {
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * .5f, io.DisplaySize.y * .5f), ImGuiCond_Always, ImVec2(.5f, .5f));
-        g_reset_menu_pos = false;
-    }
-    else
-        ImGui::SetNextWindowPos(ImVec2(60, 30), ImGuiCond_FirstUseEver);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::Begin("##ciye_main", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
-    auto *dl = ImGui::GetWindowDrawList();
-    const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    CiyEUi::Shadow(ImGui::GetBackgroundDrawList(), wp, ws);
-    constexpr float rail = 188;
-    dl->AddRectFilled(wp, ImVec2(wp.x + rail, wp.y + ws.y), CiyEUi::Ground, 12, ImDrawFlags_RoundCornersLeft);
-    dl->AddLine(ImVec2(wp.x + rail, wp.y), ImVec2(wp.x + rail, wp.y + ws.y), CiyEUi::Border);
-    CiyEUi::Logo(dl, ImVec2(wp.x + 22, wp.y + 26), 30);
-    if (g_font_big)
-        dl->AddText(g_font_big, 20, ImVec2(wp.x + 64, wp.y + 24), CiyEUi::Text, "CiyE");
-    else
-        dl->AddText(ImVec2(wp.x + 64, wp.y + 24), CiyEUi::Text, "CiyE");
-    ImGui::SetCursorPos(ImVec2(12, 100));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 6));
-    ImGui::BeginChild("navigation", ImVec2(rail - 24, ws.y - 120), ImGuiChildFlags_None);
-    const char *labels[] = {"Visuals", "Aim", "Skins", "Settings", "Python"};
-    const CiyEUi::Icon icons[] = {CiyEUi::Icon::Eye, CiyEUi::Icon::Target, CiyEUi::Icon::Skins, CiyEUi::Icon::Settings, CiyEUi::Icon::Console};
-    CiyEUi::NavIndicator(g_tab, rail - 24);
-    for (int i = 0; i < 5; ++i)
-    {
-        if (CiyEUi::NavItem(labels[i], icons[i], g_tab == i, rail - 24))
-            g_tab = i;
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::SetCursorPos(ImVec2(rail + 26, 22));
-    if (g_font_big)
-        ImGui::PushFont(g_font_big, 22);
-    ImGui::TextUnformatted(labels[std::clamp(g_tab, 0, 4)]);
-    if (g_font_big)
-        ImGui::PopFont();
-    ImGui::SetCursorPos(ImVec2(ws.x - 178, 26));
-    if (ImGui::Button("Save config", ImVec2(112, 32)))
-        SaveConfiguration();
-    ImGui::SetCursorPos(ImVec2(ws.x - 46, 28));
-    if (CiyEUi::CloseButton("##close", ImVec2(28, 28)))
-        SetF(F_MENU_OPEN, false);
-    dl->AddLine(ImVec2(wp.x + rail + 26, wp.y + 70), ImVec2(wp.x + ws.x - 26, wp.y + 70), CiyEUi::Border);
-    ImGui::SetCursorPos(ImVec2(rail + 26, 86));
-    ImGui::PushID(g_tab);
-    ImGui::BeginChild("content", ImVec2(ws.x - rail - 52, ws.y - 104), ImGuiChildFlags_None);
-    switch (g_tab)
-    {
-    case 0:
-        DrawESPTab();
-        break;
-    case 1:
-        DrawAimTab();
-        break;
-    case 2:
-        DrawSkinTab();
-        break;
-    case 3:
-        DrawSettingsTab();
-        break;
-    default:
-        DrawPythonTab();
-        break;
-    }
-    ImGui::EndChild();
-    ImGui::PopID();
-    ImGui::End();
-    ImGui::PopStyleVar();
 }
-
 static void HandleToggle()
 {
     if (!g_cfg_ready)
@@ -3513,7 +2444,7 @@ static LRESULT CALLBACK HookWndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (g_unloading)
         return CallWindowProcW(g_wndproc, h, m, w, l);
-    if (m == WM_KEYDOWN && w == VK_ESCAPE && Has(F_MENU_OPEN))
+    if (m == WM_KEYDOWN && w == VK_ESCAPE && Has(F_MENU_OPEN) && bsui::MenuEscapeWouldClose())
     {
         SetF(F_MENU_OPEN, false);
         return 0;
@@ -3554,12 +2485,9 @@ static LRESULT CALLBACK HookWndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
         }
 
-        const HWND previous_capture = GetCapture();
-        ImGui_ImplWin32_WndProcHandler(h, m, w, l);
-        if (!previous_capture && GetCapture() == h)
-            g_menu_owns_capture = true;
-        const auto &io = ImGui::GetIO();
-        const bool editing = io.WantTextInput || (g_bind_slot && g_bind_armed);
+        // The D2D menu reads input from its own queue; ImGui no longer sees it.
+        bsui::FeedMessage(m, w, l);
+        const bool editing = bsui::WantsTextInput() || (g_bind_slot && g_bind_armed);
         // Raw mouse and keyboard share WM_INPUT; menu visibility alone must not consume keyboard.
         if (m == WM_INPUT)
         {
@@ -3603,7 +2531,11 @@ static LRESULT CALLBACK HookWndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         case WM_XBUTTONUP:
             return 0;
         case WM_SETCURSOR:
-            SetCursor(nullptr);
+            // In game the cursor stays hidden (raw mouse); the D2D menu needs a real arrow.
+            if (Has(F_MENU_OPEN))
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            else
+                SetCursor(nullptr);
             return TRUE;
         default:
             break;
@@ -3748,7 +2680,10 @@ static void RenderFrame(IDXGISwapChain *sc)
     EnsureWndProc();
     bool need = menu || (g_state.in_match && (Has(F_ESP) || Has(F_AIM_FOV_CIRCLE)));
     if (!need)
+    {
+        bsui::CloseUI();
         return;
+    }
     if (!BindSwapchain(sc))
         return;
     Stage(STAGE_RTV);
@@ -3781,7 +2716,8 @@ static void RenderFrame(IDXGISwapChain *sc)
     }
 
     ImGuiIO &io = ImGui::GetIO();
-    io.MouseDrawCursor = Has(F_MENU_OPEN);
+    // The D2D menu draws the OS cursor; ImGui never renders one.
+    io.MouseDrawCursor = false;
     if (Has(F_MENU_OPEN))
     {
         io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
@@ -3836,6 +2772,10 @@ static void RenderFrame(IDXGISwapChain *sc)
     g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
     Stage(STAGE_DRAWDATA);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+
+    // The D2D menu composites onto the same backbuffer. ImGui is done with it,
+    // so nothing has to be re-bound here; next frame rebinds the OM target.
+    bsui::Render(sc, io.DeltaTime);
 }
 
 static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain *sc, UINT sync, UINT flags)
