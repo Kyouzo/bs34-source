@@ -1364,6 +1364,17 @@ KILL_RPC_METHODS = (
 )
 
 
+def _client_ac_replacement(attr):
+    # Some callers consume the return value: a bare None out of
+    # GeneratePhyDriveSerial lands in a string concat and raises inside game
+    # code, and the traceback then rides SALogToServer to the server.
+    if attr == "GeneratePhyDriveSerial":
+        return lambda *a, **k: "c0d3-0-0"
+    if attr == "GetTextCRC":
+        return lambda *a, **k: (0, 0, 0)
+    return lambda *a, **k: None
+
+
 CLIENT_AC_NOOP = (
     "ProcessNativeHotfix",
     "AddNativeHotfix",
@@ -1655,7 +1666,30 @@ def _patch_http_client():
         pass
 
 
+_pyqsec_done = False
+
+# One no-op code object shared by every hard kill: argcount 0 with *args/**kwargs
+# matches any call site, so swapping it into a function object makes both fresh
+# attribute lookups and bound methods already captured by a timer return None.
+_NOOP_CODE = (lambda *a, **k: None).__code__
+
+
+def _kill_function(fn):
+    if not callable(fn):
+        return False
+    for obj in (fn, getattr(fn, "__wrapped__", fn)):
+        try:
+            obj.__code__ = _NOOP_CODE
+            return True
+        except Exception:
+            continue
+    return False
+
+
 def _patch_pyqsec():
+    global _pyqsec_done
+    if _pyqsec_done:
+        return
     try:
         import gclient.framework.util.qsec as pyqsec
 
@@ -1697,6 +1731,7 @@ def _patch_pyqsec():
             pass
         if hasattr(genv, "pyqsec"):
             genv.pyqsec = None
+        _pyqsec_done = True
         _sys_log("[sys:sec] PyQSec checks neutralized")
     except Exception:
         pass
@@ -1970,9 +2005,15 @@ def _install_class_hooks():
             "AddNativeHotfix",
             "AntiPenetrateDrawMovePath",
         ):
-            if hasattr(PlayerCombatAvatarMember, attr):
-                setattr(PlayerCombatAvatarMember, attr, lambda self, *a, **k: None)
-                patched += 1
+            if not hasattr(PlayerCombatAvatarMember, attr):
+                continue
+            # __post_component__ hands ProcessNativeHotfix to add_timer as a bound
+            # method, so a class-level swap alone leaves that timer holding the
+            # original function and the encrypted blob still exec()s. Killing the
+            # function object's code covers the captured reference too.
+            _kill_function(getattr(PlayerCombatAvatarMember, attr))
+            setattr(PlayerCombatAvatarMember, attr, lambda self, *a, **k: None)
+            patched += 1
     except Exception:
         pass
 
@@ -2000,15 +2041,27 @@ def _install_class_hooks():
             PlayerAvatarMember as GsPlayerAvatarMember,
         )
 
+        gs_replace = {
+            "GeneratePhyDriveSerial": _client_ac_replacement("GeneratePhyDriveSerial"),
+            "GetTextCRC": _client_ac_replacement("GetTextCRC"),
+        }
         for attr in (
             "FindHoudiniSO",
             "AntiCheckAndroid",
             "SetDeviceLocalMark",
             "WritePhyDriveSerial",
+            "GeneratePhyDriveSerial",
+            "GetTextCRC",
         ):
-            if hasattr(GsPlayerAvatarMember, attr):
-                setattr(GsPlayerAvatarMember, attr, lambda self, *a, **k: None)
-                patched += 1
+            if not hasattr(GsPlayerAvatarMember, attr):
+                continue
+            _kill_function(getattr(GsPlayerAvatarMember, attr))
+            setattr(
+                GsPlayerAvatarMember,
+                attr,
+                gs_replace.get(attr, _client_ac_replacement(attr)),
+            )
+            patched += 1
     except Exception:
         pass
 
@@ -2105,7 +2158,7 @@ def _install_instance_hooks():
         for attr in CLIENT_AC_NOOP:
             try:
                 if hasattr(obj, attr):
-                    setattr(obj, attr, lambda *a, **k: None)
+                    setattr(obj, attr, _client_ac_replacement(attr))
             except Exception:
                 pass
 
@@ -5493,6 +5546,11 @@ def _on_story_tick(dt):
         if now - _last_hooks >= 15.0:
             _last_hooks = now
             _install_instance_hooks()
+            # qsec lives in a package that is not importable during the loading
+            # screen; the first _install_hooks() can miss it. Retry until the
+            # class patch actually lands.
+            if not _pyqsec_done:
+                _patch_pyqsec()
         if now - _last_scrub >= 300.0:
             _last_scrub = now
             _scrub_disk_markers()
