@@ -285,7 +285,7 @@ fn main() -> ExitCode {
                     if let Err(error) = stage_bridge_ini(&dir, &options) {
                         console::warning(&format!("bridge.ini not written: {error}"));
                     }
-                    console::success(&format!("Payload ready at {}", dir.display()));
+                    console::success(&format!("Payload ready"));
                     Some(dir)
                 }
                 Err(error) => {
