@@ -48,7 +48,7 @@ impl Default for Options {
             no_overlay: false,
             no_bridge: false,
             no_spoofer: false,
-            loadlib: true,
+            loadlib: false,
             help: false,
             py_offsets: None,
         }
@@ -114,8 +114,8 @@ fn print_usage() {
     println!("  --no-overlay      inject only the python bridge and the spoofer");
     println!("  --no-bridge       inject only the overlay and the spoofer");
     println!("  --no-spoofer      skip the HWID spoofer");
-    println!("  --loadlib         inject the overlay with LoadLibraryW (default)");
-    println!("  --manual-map      inject the overlay with the manual mapper instead");
+    println!("  --loadlib         inject the overlay with LoadLibraryW (fallback)");
+    println!("  --manual-map      inject the overlay with the manual mapper (default)");
     println!("  --py-offsets <e,r,s>  pin Python RVAs (hex) instead of scanning signatures");
     println!("  -h, --help        show this help");
 }

@@ -130,6 +130,13 @@ int install_network_hooks();
 int install_storage_hooks();
 int install_com_hooks();
 int install_tpm_hooks();
+int install_memory_hooks();
+
+// Memory visibility. The manual mapper leaves this image in a private executable
+// region, which the QSec region sweep reports; these hide it from VirtualQuery.
+void note_self_image(HMODULE image);
+void memory_capture_baseline();
+void memory_refresh_hide_ranges();
 
 // Shared helpers used by more than one hook file.
 bool load_minhook();

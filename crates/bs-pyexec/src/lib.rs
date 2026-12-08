@@ -670,6 +670,27 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     // command file actually changes.
     append_log(&root, "bridge passive, waiting for a script");
 
+    // Readiness gate. The bootstrap must not run while the engine is still
+    // loading (seconds of game-data Python on the bridge thread stalls it at
+    // 98/99%) and must not run before the login handshake went out. The game
+    // publishes its client env as `builtins.genv` only once it exists, so a
+    // microsecond probe of that name is the honest signal; a timer is not.
+    // The probe writes a file, so the read side never needs an eval API.
+    let ready_path = pyexec.join("ready.txt");
+    let _ = fs::remove_file(&ready_path);
+    // A live `genv` alone is not enough: it exists while the map is still
+    // streaming in, and game Python running then is what parks the loading
+    // bar. Demanding a current space means the probe writes only after the
+    // world it will read from exists.
+    let probe = cstring(&format!(
+        "import builtins\n\
+         g = getattr(builtins, 'genv', None)\n\
+         if g is not None and getattr(g, 'space', None) is not None:\n\
+         \x20   open({path:?}, 'wb').write(\n\
+         \x20       ('1 space=1 hall=%r' % (getattr(g, 'is_in_hall', None),)).encode())\n",
+        path = ready_path.display().to_string()
+    ));
+
     let gui_cmd = pyexec.join("gui_cmd.py");
     let mut channels = [
         Channel {
@@ -714,10 +735,39 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     }
 
     let mut ready_logged = false;
+    let started = unsafe { GetTickCount() };
+    let mut ready_armed = false;
+    // Floor: the interpreter is up within a second, but there is nothing to
+    // gain from probing earlier and everything to lose from racing its init.
+    let mut next_probe = started.wrapping_add(3_000);
 
     loop {
         unsafe { Sleep(400) };
         let tick = unsafe { GetTickCount() };
+        if !ready_armed && tick.wrapping_sub(next_probe) < 0x8000_0000 {
+            next_probe = tick.wrapping_add(600);
+            if !exists(&ready_path) {
+                let gil = unsafe { (runtime.ensure)() };
+                if unsafe { runtime.resolve_main_dict() } {
+                    unsafe { runtime.run_source(&probe) };
+                }
+                unsafe { (runtime.release)(gil) };
+            }
+            let up = exists(&ready_path);
+            if up || tick.wrapping_sub(started) >= 120_000 {
+                ready_armed = true;
+                channels[0].armed = true;
+                channels[0].last = None;
+                append_log(
+                    &root,
+                    if up {
+                        "client env up, bootstrapping"
+                    } else {
+                        "readiness fallback timeout, bootstrapping"
+                    },
+                );
+            }
+        }
         for channel in channels.iter_mut() {
             let Some(now) = last_write(&channel.cmd) else {
                 continue;

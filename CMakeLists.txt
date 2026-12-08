@@ -38,6 +38,14 @@ target_include_directories(bs_overlay PRIVATE
 target_compile_definitions(bs_overlay PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(bs_overlay PRIVATE d3d11 dxgi d3dcompiler dcomp dwmapi user32 ws2_32)
 
+# The overlay is manual-mapped: the loader reserves no TLS slot for it, so any
+# compiler-generated loader-TLS access reads a foreign index. `thread_local` is
+# gone from our code, and magic statics are lowered to a plain guard byte here.
+# Target-wide because ImGui/backends are compiled into the same image.
+if(MSVC)
+    target_compile_options(bs_overlay PRIVATE "/Zc:threadSafeInit-")
+endif()
+
 # Strict warnings for project code only: third-party ImGui/MinHook sources stay
 # at their upstream defaults.
 if(MSVC)
@@ -62,6 +70,7 @@ add_library(bs_spoofer SHARED
     src/spoofer/hooks_storage.cpp
     src/spoofer/hooks_com.cpp
     src/spoofer/hooks_tpm.cpp
+    src/spoofer/hooks_memory.cpp
     "${MINHOOK_DIR}/src/buffer.c"
     "${MINHOOK_DIR}/src/hook.c"
     "${MINHOOK_DIR}/src/trampoline.c"
@@ -89,6 +98,7 @@ if(MSVC)
         src/spoofer/hooks_storage.cpp
         src/spoofer/hooks_com.cpp
         src/spoofer/hooks_tpm.cpp
+        src/spoofer/hooks_memory.cpp
     )
     set_source_files_properties(${SPOOFER_SOURCES} PROPERTIES
         COMPILE_OPTIONS "/W4;/permissive-;/utf-8")

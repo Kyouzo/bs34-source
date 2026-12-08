@@ -203,6 +203,7 @@ _asset_diag = set()
 _hooks_done = False
 _hook_avatar_id = None
 _booted = False
+_warm_until = 0.0
 _model_to_hero = {}
 _unlock_cache = {}
 _unlock_done = False
@@ -4320,11 +4321,34 @@ def _serialize_frame_data(cfg, cam, in_match, origin, lpos, items):
     return buf[:STATE_HEAD_SIZE + n * ENT_SIZE]
 
 
+_G = globals()
+
+
+def _bind_genv():
+    # `genv` is read as a bare global throughout this module, but the game publishes
+    # the client env as `builtins.genv` only once it exists. Binding it here keeps a
+    # frame that runs before that (login screen) from raising NameError, and picks up
+    # a replacement object after a scene change.
+    g = getattr(builtins, 'genv', None)
+    if g is None:
+        return None
+    if _G.get('genv') is not g:
+        _G['genv'] = g
+    return g
+
+
 def _on_story_tick(dt):
     global _last_state, _fire_release_at, _last_catalog_check, _track_busy
     global _last_gather, _gather_cache, _last_hooks, _last_scrub, _diag_t
     global _perf_t, _perf_last
     if int(getattr(builtins, '_m_generation', 0) or 0) != _my_gen:
+        return
+    # No client env yet (loading screen, login): every bare `genv` below would
+    # raise NameError once per frame, and an exception storm on the engine tick
+    # is what broke the first login handshake. Do nothing until there is one.
+    if _bind_genv() is None:
+        return
+    if time.time() < _warm_until:
         return
     if not _hooks_done:
         _install_hooks()
@@ -4429,6 +4453,7 @@ _on_story_tick.__qualname__ = 'OnEngineViewportUpdate'
 
 def start():
     global _last_apply_seq, _booted, _my_gen
+    global _last_hooks, _last_scrub, _warm_until, _last_catalog_check
     _my_gen = int(getattr(builtins, '_m_generation', 0) or 0)
     if _booted:
         return True
@@ -4447,6 +4472,16 @@ def start():
         return False
     _booted = True
     _last_apply_seq = -1
+    _bind_genv()
+    # First-tick burst: hooks, the disk scrub and the catalog check all start at
+    # 0.0, so without this every one of them lands on the same engine frame, and
+    # the catalog rebuild alone is seconds of game-data Python. Stamp them from
+    # the boot clock and give the engine a couple of frames before we touch it.
+    _stamp = time.time()
+    _last_hooks = _stamp
+    _last_scrub = _stamp
+    _last_catalog_check = _stamp
+    _warm_until = _stamp + 2.0
     return True
 
 
@@ -4477,7 +4512,7 @@ def status():
         'guns': gc,
         'knife_gids': sum(1 for k, v in _melee_cache.items() if v),
         'state': statesize,
-        'in_hall': bool(getattr(genv, 'is_in_hall', True)),
+        'in_hall': bool(getattr(_bind_genv(), 'is_in_hall', True)),
         'hooks': _hooks_done,
         'hero_id': _local_hero_id(),
         'unlock': _flag(cfg, F_UNLOCK_EFFECTS),

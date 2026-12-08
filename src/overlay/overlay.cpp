@@ -132,21 +132,30 @@ static const std::wstring &PathBase()
     static std::wstring base;
     if (base.empty())
     {
+        // Manual-mapped images are not in the loader's module list, so
+        // GetModuleHandleExW(FROM_ADDRESS) returns nullptr for this DLL. In that
+        // case there is no sibling `ipc` to find: the loader's root hint is the
+        // only correct answer.
         HMODULE self = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            reinterpret_cast<LPCWSTR>(&PathBase), &self);
-        wchar_t dll[MAX_PATH]{};
-        DWORD n = GetModuleFileNameW(self, dll, MAX_PATH);
-        std::wstring dir(dll, n ? n : 0);
-        size_t p = dir.find_last_of(L"\\/");
-        if (p != std::wstring::npos)
-            dir.resize(p);
-        std::wstring local = dir + L"\\ipc";
+        std::wstring dir;
+        if (self)
+        {
+            wchar_t dll[MAX_PATH]{};
+            DWORD n = GetModuleFileNameW(self, dll, MAX_PATH);
+            dir.assign(dll, n ? n : 0);
+            size_t p = dir.find_last_of(L"\\/");
+            if (p != std::wstring::npos)
+                dir.resize(p);
+        }
         std::wstring hint;
-        if (GetFileAttributesW(local.c_str()) != INVALID_FILE_ATTRIBUTES)
+        if (!dir.empty() && GetFileAttributesW((dir + L"\\ipc").c_str()) != INVALID_FILE_ATTRIBUTES)
             base = dir;
         else if (ReadOverlayRootHint(hint))
             base = hint;
+        else if (dir.empty())
+            base = L".";
         else
             base = dir + L"\\..\\..";
     }
@@ -238,11 +247,19 @@ static bool g_unloading = false;
 static PresentFn g_present = nullptr;
 
 static Present1Fn g_present1 = nullptr;
-static thread_local bool g_inside_present = false;
+
+// The overlay is manual-mapped, so the loader never reserves a TLS slot for
+// this image: `thread_local` would read a foreign index. The recursion guard
+// is a plain global holding the presenting thread id instead. Present runs on
+// one thread at a time; the id is what decides re-entry, not a per-thread bool.
+static DWORD g_present_thread = 0;
 struct PresentScope
 {
-    PresentScope() { g_inside_present = true; }
-    ~PresentScope() { g_inside_present = false; }
+    explicit PresentScope(DWORD thread) : prev(g_present_thread) { g_present_thread = thread; }
+    ~PresentScope() { g_present_thread = prev; }
+    PresentScope(const PresentScope &) = delete;
+    PresentScope &operator=(const PresentScope &) = delete;
+    DWORD prev;
 };
 
 static ResizeBuffersFn g_resize = nullptr;
@@ -2769,7 +2786,16 @@ static DWORD WINAPI UnloadWorker(LPVOID)
     SaveCfg();
     Log("overlay unloaded cleanly");
     Sleep(200);
-    FreeLibraryAndExitThread(g_hmodule, 0);
+
+    // FreeLibraryAndExitThread only unmaps an image the loader owns. Under the
+    // manual mapper this DLL was never LoadLibrary'd, so asking the loader to
+    // drop it would leak the thread; leave the image mapped and exit.
+    HMODULE loaded = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&UnloadWorker), &loaded) &&
+        loaded)
+        FreeLibraryAndExitThread(loaded, 0);
+    ExitThread(0);
 }
 
 static void SafeExitCheatAndGame()
@@ -3814,9 +3840,10 @@ static void RenderFrame(IDXGISwapChain *sc)
 
 static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain *sc, UINT sync, UINT flags)
 {
-    if (g_inside_present)
+    const DWORD self = GetCurrentThreadId();
+    if (g_present_thread == self)
         return g_present(sc, sync, flags);
-    PresentScope present_scope;
+    PresentScope present_scope(self);
     if (g_unloading)
         return g_present ? g_present(sc, sync, flags) : sc->Present(sync, flags);
     RenderGate gate;
@@ -3834,9 +3861,10 @@ static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain *sc, UINT sync, UINT
 
 static HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1 *sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS *params)
 {
-    if (g_inside_present)
+    const DWORD self = GetCurrentThreadId();
+    if (g_present_thread == self)
         return g_present1(sc, sync, flags, params);
-    PresentScope present_scope;
+    PresentScope present_scope(self);
     if (g_unloading)
         return g_present1 ? g_present1(sc, sync, flags, params) : sc->Present1(sync, flags, params);
     RenderGate gate;
