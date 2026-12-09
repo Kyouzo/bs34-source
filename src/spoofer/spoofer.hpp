@@ -118,6 +118,7 @@ bool stage_path(const wchar_t* leaf, wchar_t* out, DWORD out_chars);
 void log_line(const char* format, ...);
 
 bool load_config();
+void write_default_config();
 void write_profile_ini();
 void generate_profile();
 void wipe_registry_once();

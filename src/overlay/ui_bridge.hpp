@@ -854,20 +854,27 @@ inline bool EnsureCapture(Bridge &b, IDXGISwapChain *sc)
     return true;
 }
 
-inline void CaptureBackbuffer(Bridge &b, IDXGISwapChain *sc)
+inline void CaptureBackbuffer(Bridge &b, IDXGISwapChain *sc, bool doCopy)
 {
     if (!b.gameCaptureTex || !b.gameCaptureMutex || !g_context)
         return;
     ID3D11Texture2D *back = nullptr;
-    if (!sc || FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back))) || !back)
+    if (doCopy &&
+        (!sc || FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back))) || !back))
         return;
     if (SUCCEEDED(b.gameCaptureMutex->AcquireSync(0, 16)))
     {
-        g_context->CopyResource(b.gameCaptureTex, back);
-        g_context->Flush(); // cross-device visibility for the UI thread's read
+        if (doCopy && back)
+        {
+            g_context->CopyResource(b.gameCaptureTex, back);
+            g_context->Flush(); // cross-device visibility for the UI thread's read
+        }
+        // The key handoff runs even on a skipped copy: the consumer still
+        // samples the previous frame's content through the same mutex.
         b.gameCaptureMutex->ReleaseSync(1);
     }
-    back->Release();
+    if (back)
+        back->Release();
 }
 
 inline void DrawComposite(Bridge &b)
@@ -1412,6 +1419,9 @@ static bool g_initFailLogged = false;
 // One diagnostic line whenever the client/scale geometry changes.
 static UINT g_diagW = 0, g_diagH = 0;
 static int g_diagScale = 0;
+// Back-buffer mirror pacing: a blurred backdrop one frame old is invisible
+// behind the glass, so the copy runs on even ticks only.
+static unsigned g_glass_tick = 0;
 
 inline void UiDiagLogLine(const char *line) { Log("%s", line); }
 
@@ -1594,10 +1604,14 @@ inline void Render(IDXGISwapChain *sc, float dt)
         return;
 
     // The glass input is this frame's scene: capture before any D2D drawing.
+    // The mirror is a full back-buffer copy plus a cross-device Flush, so pay
+    // it only when a frosted panel is actually visible, and every other frame.
     b.rnd.blurSourceValid = false;
-    if (EnsureCapture(b, sc))
+    const bool wantGlass = st.theme.blurAmount > 0.5f && openT > 0.01f;
+    if (wantGlass && EnsureCapture(b, sc))
     {
-        CaptureBackbuffer(b, sc);
+        const bool doCopy = (g_glass_tick++ & 1u) == 0;
+        CaptureBackbuffer(b, sc, doCopy);
         b.rnd.blurSourceValid = b.rnd.acquireCapture();
     }
 

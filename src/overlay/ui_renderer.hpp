@@ -104,6 +104,25 @@ public:
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<IDWriteTextFormat> fonts[(int)Font::Count];
 
+    // A gradient brush is fully described by its colour pair plus the geometry
+    // set at draw time, so cache a handful and reuse them. The menu open path
+    // otherwise builds ~28 stop collections and brushes every frame.
+    struct LinGradSlot
+    {
+        D2D1_COLOR_F c0{}, c1{};
+        ComPtr<ID2D1LinearGradientBrush> brush;
+    };
+    struct RadGradSlot
+    {
+        D2D1_COLOR_F c0{}, c1{};
+        ComPtr<ID2D1RadialGradientBrush> brush;
+    };
+    static constexpr int kGradSlots = 8;
+    LinGradSlot linGrads[kGradSlots]{};
+    RadGradSlot radGrads[kGradSlots]{};
+    int linNext = 0;
+    int radNext = 0;
+
     // Embedded raster assets (premultiplied BGRA). The source pointer doubles as
     // the cache key: one bitmap per distinct array.
     ComPtr<ID2D1Bitmap1> assetBmp;
@@ -386,6 +405,7 @@ public:
     }
 
     void releaseCaptureSource() {
+        captureHeld = false;
         captureBmp.Reset();
         captureMutex.Reset();
         captureTex.Reset();
@@ -393,9 +413,14 @@ public:
         captureW = captureH = 0;
     }
 
-    bool acquireCapture() { return captureMutex && SUCCEEDED(captureMutex->AcquireSync(1, 16)); }
+    bool captureHeld = false;
+    bool acquireCapture() {
+        captureHeld = captureMutex && SUCCEEDED(captureMutex->AcquireSync(1, 16));
+        return captureHeld;
+    }
     void releaseCapture() {
-        if (!captureMutex) return;
+        if (!captureMutex || !captureHeld) return;
+        captureHeld = false;
         if (d3dCtx) d3dCtx->Flush();
         captureMutex->ReleaseSync(0);
     }
@@ -410,6 +435,12 @@ public:
         releaseTargets();
         blurEffect.Reset();
         brush.Reset();
+        for (auto &slot : linGrads)
+            slot.brush.Reset();
+        for (auto &slot : radGrads)
+            slot.brush.Reset();
+        linNext = 0;
+        radNext = 0;
         textParams.Reset();
         for (int i = 0; i < (int)Font::Count; ++i) fonts[i].Reset();
         dc.Reset();
@@ -482,7 +513,9 @@ public:
             blurEffect->SetInput(0, captureBmp.Get());
             blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blurStdDev * uiScale * k);
             blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
-            blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION, D2D1_GAUSSIANBLUR_OPTIMIZATION_BALANCED);
+            // SPEED is the box-blur approximation: at this radius the difference
+            // is invisible behind the tint, and BALANCED costs several ms a frame.
+            blurEffect->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION, D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED);
 
             D2D1_MATRIX_3X2_F saved;
             dc->GetTransform(&saved);
@@ -504,14 +537,10 @@ public:
         dc->PopLayer();
 
         // Crisp liquid-glass rim border (brighter top-left specular edge -> softer bottom-right edge)
-        D2D1_GRADIENT_STOP stops[2] = { { 0.f, rimTopLeft.d2d(alpha) }, { 1.f, rimBotRight.d2d(alpha) } };
-        ComPtr<ID2D1GradientStopCollection> col;
-        if (SUCCEEDED(dc->CreateGradientStopCollection(stops, 2, &col))) {
-            ComPtr<ID2D1LinearGradientBrush> rimBrush;
-            auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.x, r.y), D2D1::Point2F(r.right(), r.bottom()));
-            if (SUCCEEDED(dc->CreateLinearGradientBrush(props, col.Get(), &rimBrush))) {
-                dc->DrawRoundedRectangle(D2D1::RoundedRect(r.d2d(), radius, radius), rimBrush.Get(), 1.15f);
-            }
+        if (ID2D1LinearGradientBrush *rim = getLinearGrad(rimTopLeft.d2d(alpha), rimBotRight.d2d(alpha))) {
+            rim->SetStartPoint(D2D1::Point2F(r.x, r.y));
+            rim->SetEndPoint(D2D1::Point2F(r.right(), r.bottom()));
+            dc->DrawRoundedRectangle(D2D1::RoundedRect(r.d2d(), radius, radius), rim, 1.15f);
         }
     }
 
@@ -548,28 +577,66 @@ public:
         setColor(c);
         dc->DrawRoundedRectangle(D2D1::RoundedRect(r.d2d(), rad, rad), brush.Get(), w);
     }
+    static bool SameColor(const D2D1_COLOR_F &a, const D2D1_COLOR_F &b) {
+        return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+    }
+
+    ID2D1LinearGradientBrush *getLinearGrad(const D2D1_COLOR_F &d0, const D2D1_COLOR_F &d1) {
+        for (auto &slot : linGrads)
+            if (slot.brush && SameColor(slot.c0, d0) && SameColor(slot.c1, d1))
+                return slot.brush.Get();
+        D2D1_GRADIENT_STOP stops[2] = {{0.f, d0}, {1.f, d1}};
+        ComPtr<ID2D1GradientStopCollection> col;
+        if (FAILED(dc->CreateGradientStopCollection(stops, 2, &col)))
+            return nullptr;
+        auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, 1));
+        auto &slot = linGrads[linNext];
+        linNext = (linNext + 1) % kGradSlots;
+        slot.brush.Reset();
+        if (FAILED(dc->CreateLinearGradientBrush(props, col.Get(), &slot.brush)))
+            return nullptr;
+        slot.c0 = d0;
+        slot.c1 = d1;
+        return slot.brush.Get();
+    }
+
+    ID2D1RadialGradientBrush *getRadialGrad(const D2D1_COLOR_F &d0, const D2D1_COLOR_F &d1) {
+        for (auto &slot : radGrads)
+            if (slot.brush && SameColor(slot.c0, d0) && SameColor(slot.c1, d1))
+                return slot.brush.Get();
+        D2D1_GRADIENT_STOP stops[2] = {{0.f, d0}, {1.f, d1}};
+        ComPtr<ID2D1GradientStopCollection> col;
+        if (FAILED(dc->CreateGradientStopCollection(stops, 2, &col)))
+            return nullptr;
+        auto props = D2D1::RadialGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, 0), 1.f, 1.f);
+        auto &slot = radGrads[radNext];
+        radNext = (radNext + 1) % kGradSlots;
+        slot.brush.Reset();
+        if (FAILED(dc->CreateRadialGradientBrush(props, col.Get(), &slot.brush)))
+            return nullptr;
+        slot.c0 = d0;
+        slot.c1 = d1;
+        return slot.brush.Get();
+    }
+
     void fillLinearGrad(const Rect& r, float rad, const Color& c0, const Color& c1, bool vert = true) {
         if (!dc) return;
-        D2D1_GRADIENT_STOP stops[2] = { { 0.f, c0.d2d() }, { 1.f, c1.d2d() } };
-        ComPtr<ID2D1GradientStopCollection> col;
-        if (FAILED(dc->CreateGradientStopCollection(stops, 2, &col))) return;
-        auto props = vert
-            ? D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.x, r.y), D2D1::Point2F(r.x, r.bottom()))
-            : D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.x, r.y), D2D1::Point2F(r.right(), r.y));
-        ComPtr<ID2D1LinearGradientBrush> grad;
-        if (FAILED(dc->CreateLinearGradientBrush(props, col.Get(), &grad))) return;
-        if (rad > 0.f) dc->FillRoundedRectangle(D2D1::RoundedRect(r.d2d(), rad, rad), grad.Get());
-        else dc->FillRectangle(r.d2d(), grad.Get());
+        ID2D1LinearGradientBrush *grad = getLinearGrad(c0.d2d(), c1.d2d());
+        if (!grad) return;
+        grad->SetStartPoint(D2D1::Point2F(r.x, r.y));
+        grad->SetEndPoint(vert ? D2D1::Point2F(r.x, r.bottom()) : D2D1::Point2F(r.right(), r.y));
+        if (rad > 0.f) dc->FillRoundedRectangle(D2D1::RoundedRect(r.d2d(), rad, rad), grad);
+        else dc->FillRectangle(r.d2d(), grad);
     }
-    void drawRadialGlow(float cx, float cy, float rx, float ry, const Color& inner, const Color& outer) {        if (!dc) return;
-        D2D1_GRADIENT_STOP stops[2] = { { 0.f, inner.d2d() }, { 1.f, outer.d2d() } };
-        ComPtr<ID2D1GradientStopCollection> col;
-        if (FAILED(dc->CreateGradientStopCollection(stops, 2, &col))) return;
-        ComPtr<ID2D1RadialGradientBrush> rad;
-        if (FAILED(dc->CreateRadialGradientBrush(
-            D2D1::RadialGradientBrushProperties(D2D1::Point2F(cx, cy), D2D1::Point2F(0, 0), rx, ry),
-            col.Get(), &rad))) return;
-        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rx, ry), rad.Get());
+    void drawRadialGlow(float cx, float cy, float rx, float ry, const Color& inner, const Color& outer) {
+        if (!dc) return;
+        ID2D1RadialGradientBrush *rad = getRadialGrad(inner.d2d(), outer.d2d());
+        if (!rad) return;
+        rad->SetCenter(D2D1::Point2F(cx, cy));
+        rad->SetGradientOriginOffset(D2D1::Point2F(0, 0));
+        rad->SetRadiusX(rx);
+        rad->SetRadiusY(ry);
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rx, ry), rad);
     }
     void drawLine(float x1, float y1, float x2, float y2, const Color& c, float w = 1.f) {
         if (!dc || c.a <= 0.001f) return;

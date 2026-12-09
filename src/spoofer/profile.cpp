@@ -375,11 +375,30 @@ namespace bs::spoofer
         return low + random_dword() % (high - low + 1);
     }
 
+    void write_default_config()
+    {
+        // Ship the defaults on disk so the knobs are discoverable. An absent file
+        // already means "everything on"; writing it makes that visible and gives
+        // the user a file to edit instead of a phantom.
+        wchar_t path[MAX_PATH]{};
+        if (!stage_path(kConfigName, path, MAX_PATH))
+            return;
+        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+            return;
+        WritePrivateProfileStringW(L"spoofer", L"enabled", L"1", path);
+        WritePrivateProfileStringW(L"spoofer", L"wipe_registry", L"1", path);
+        WritePrivateProfileStringW(L"spoofer", L"wipe_traces", L"1", path);
+        WritePrivateProfileStringW(L"spoofer", L"log", L"1", path);
+        WritePrivateProfileStringW(L"spoofer", L"clean_interval_ms", L"3000", path);
+    }
+
     bool load_config()
     {
         wchar_t path[MAX_PATH]{};
         if (!stage_path(kConfigName, path, MAX_PATH))
             return false;
+
+        write_default_config();
 
         g_config.enabled = GetPrivateProfileIntW(L"spoofer", L"enabled", 1, path) != 0;
         g_config.wipe_registry = GetPrivateProfileIntW(L"spoofer", L"wipe_registry", 1, path) != 0;

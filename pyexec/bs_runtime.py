@@ -246,6 +246,9 @@ _bone_cache = {}
 _gun_cache = {}
 _diag_t = 0.0
 _ent_list_cache = None
+_ent_meta_cache = {}
+_combat_list_cache = None
+_faction_cache = {}
 _apply_tries = 0
 _apply_seq_seen = -1
 _asset_diag = set()
@@ -2603,7 +2606,7 @@ def _fetch_skeleton_joint(e, names):
     return None
 
 
-def _sample_joint_transform(e, which):
+def _sample_joint_transform(e, which, ttl=0.008):
     try:
         key = (getattr(e, "id", None), int(which))
     except Exception:
@@ -2611,7 +2614,7 @@ def _sample_joint_transform(e, which):
     now = time.time()
     if key is not None:
         c = _bone_cache.get(key)
-        if c is not None and now - c[0] < 0.008:
+        if c is not None and now - c[0] < ttl:
             return c[1]
     which_idx = int(which)
     if 0 <= which_idx < len(BONE_NAMES):
@@ -2734,6 +2737,77 @@ def _check_faction_relation(e, local_av, local_team, team, is_bot, is_monster):
         return team != local_team
     # Unknown player relationships stay hidden by default until team data arrives.
     return bool(is_bot or is_monster)
+
+
+# Classification TTL. The flag chain behind _is_combat is ~20 attribute probes
+# per entity; the verdict only changes on respawn/death, so a tenth of a second
+# of staleness costs nothing visually but removes the per-frame probe storm.
+_ENT_META_TTL = 0.1
+_FACTION_TTL = 0.5
+
+
+def _ent_meta(e, space, now=None):
+    """Return (is_combat, is_bot, is_monster, is_ai, is_alive, is_dying, team).
+
+    Cached per entity object. The entry holds a strong ref so a recycled id()
+    can never serve a different entity's verdict; the space identity is part of
+    the check so a scene change invalidates without a sweep.
+    """
+    if now is None:
+        now = time.time()
+    key = id(e)
+    c = _ent_meta_cache.get(key)
+    if c is not None and c[0] is e and c[1] is space and now - c[2] < _ENT_META_TTL:
+        return c[3]
+    tn = type(e).__name__.lower()
+    is_bot, is_monster, is_ai = _ai_kind(e, tn)
+    is_combat = _is_combat(e)
+    is_alive = _alive(e)
+    is_dying = _is_dying(e) if (is_combat and is_alive) else False
+    team = _team_id(e) if is_combat else None
+    meta = (is_combat, is_bot, is_monster, is_ai, is_alive, is_dying, team)
+    if len(_ent_meta_cache) > 4096:
+        _ent_meta_cache.clear()
+    _ent_meta_cache[key] = (e, space, now, meta)
+    return meta
+
+
+def _faction_cached(e, local_av, local_team, team, is_bot, is_monster, local_key):
+    """Cache _check_faction_relation; team relations only change on round start."""
+    key = (id(e), local_key)
+    now = time.time()
+    c = _faction_cache.get(key)
+    if c is not None and c[0] is e and now - c[1] < _FACTION_TTL:
+        return c[2]
+    rel = _check_faction_relation(e, local_av, local_team, team, is_bot, is_monster)
+    if len(_faction_cache) > 4096:
+        _faction_cache.clear()
+    _faction_cache[key] = (e, now, rel)
+    return rel
+
+
+def _collect_combat_entities(space):
+    """_collect_space_entities filtered to live combat avatars.
+
+    The raw pool carries every projectile, effect and vehicle; filtering it once
+    per cache window keeps the per-frame position/motion/W2S work off all of them.
+    """
+    global _combat_list_cache
+    now = time.time()
+    c = _combat_list_cache
+    if c is not None and c[0] is space and now - c[1] < 0.03:
+        return c[2]
+    if c is None or c[0] is not space:
+        _ent_meta_cache.clear()
+        _faction_cache.clear()
+    values = []
+    for e in _collect_space_entities(space):
+        meta = _ent_meta(e, space, now)
+        if not meta[0] or not meta[4]:
+            continue
+        values.append((e, meta))
+    _combat_list_cache = (space, now, values)
+    return values
 
 
 def _collect_space_entities(space):
@@ -2960,23 +3034,20 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
         return cam, origin, []
     local_av, local_id, local_team, _ = _local()
     out = []
-    ents = _collect_space_entities(space)
+    ents = _collect_combat_entities(space)
     t_list = time.time()
     t_bone = 0.0
-    for e in ents:
+    local_key = (id(local_av), _normalize_team_id(local_team))
+    for e, meta in ents:
         try:
             if e is local_av:
                 continue
             eid = getattr(e, "id", None)
             if eid is None or (local_id is not None and eid == local_id):
                 continue
-            tn = type(e).__name__.lower()
-            is_bot, is_monster, is_ai = _ai_kind(e, tn)
-            if not _is_combat(e):
+            is_combat, is_bot, is_monster, is_ai, is_alive, is_dying, team = meta
+            if not is_combat or not is_alive:
                 continue
-            if not _alive(e):
-                continue
-            is_dying = _is_dying(e)
             pos_raw = _call_attr(e, ("position", "pos", "GetPosition"))
             if pos_raw is None:
                 m = getattr(e, "model", None)
@@ -3013,7 +3084,10 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
             if want_bone and not is_dying:
                 tb = time.time()
                 for bi in range(16):
-                    bp = _sample_joint_transform(e, bi)
+                    # Skeleton transforms are throttled: GetBoneWorldPosition is a
+                    # native call and 16 bones x N entities per frame dominated the
+                    # ESP path. 20 ms is ~2 frames at 60 fps and invisible on screen.
+                    bp = _sample_joint_transform(e, bi, 0.02)
                     p2 = (
                         _matrix_world_to_screen(bp)
                         if (bp is not None and _front(bp))
@@ -3026,9 +3100,8 @@ def _query_visible_entities(max_dist, want_gun=True, want_bone=True):
                 t_bone += time.time() - tb
             else:
                 bones_2d = [-1.0] * 32
-            team = _team_id(e)
-            is_team = not _check_faction_relation(
-                e, local_av, local_team, team, is_bot, is_monster
+            is_team = not _faction_cached(
+                e, local_av, local_team, team, is_bot, is_monster, local_key
             )
             tb = time.time()
             gun = _gun_name(e) if want_gun else ""
