@@ -21,9 +21,9 @@ $overlay = Join-Path $root 'build-cpp\bin\bs_overlay.dll'
 if (-not (Test-Path -LiteralPath $overlay)) {
     throw 'Missing build-cpp\bin\bs_overlay.dll (cmake --build build-cpp --config Release --target bs_overlay)'
 }
-$spoofer = Join-Path $root 'build-cpp\bin\bs_spoofer.dll'
+$spoofer = Join-Path $rel 'bs_spoofer.dll'
 if (-not (Test-Path -LiteralPath $spoofer)) {
-    throw 'Missing build-cpp\bin\bs_spoofer.dll (cmake --build build-cpp --config Release --target bs_spoofer)'
+    throw 'Missing target\release\bs_spoofer.dll (run cargo build --workspace --release)'
 }
 foreach ($f in @('pyexec\cmd.py', 'pyexec\bs_runtime.py', 'pyexec\bs_movement.py')) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $f))) {
@@ -67,6 +67,11 @@ Layout:
   %TEMP%\CiyE_BSLoader\spoofer.log     spoofer hook report
   %TEMP%\CiyE_BSLoader\spoofer_profile.ini  the spoofed identity for this launch
 
+A console window titled "CiyE - runtime log" opens with the game and receives
+the live log of both images: the spoofer lines carry the [bs_spoofer] prefix,
+the overlay lines the [overlay] tag. The files above are written in parallel,
+so the window can be closed without losing anything.
+
 The loader stages its payload in %TEMP%\CiyE_BSLoader and waits up to
 90 seconds for BloodStrike.exe. Pass --wait 0 to wait forever.
 
@@ -100,6 +105,7 @@ Config: %TEMP%\CiyE_BSLoader\spoofer.ini
   wipe_traces=1         run the trace cleaner
   clean_interval_ms=3000  sweep period, minimum 500
   log=1                 write spoofer.log
+  console=1             open the shared console window
 '@
 Set-Content -LiteralPath (Join-Path $Out 'README.txt') -Value $readme -Encoding ASCII
 

@@ -78,6 +78,36 @@ try:
         print('MV_ERR')
         traceback.print_exc()
 
+    # Resident autorun: the bridge runs cmd.py once per launch, so anything
+    # that has to happen on every login or every match needs a scheduler that
+    # lives inside the interpreter. bs_autorun owns two StoryTick entries and
+    # drives pyexec/autorun/<bucket>/*.py from them. Same hand-rolled load as
+    # bs_movement, for the same MImporter reason.
+    try:
+        ar = sys.modules.get('bs_autorun')
+        if ar is None:
+            ar_path = os.path.join(BASE, 'bs_autorun.py')
+            with open(ar_path, 'r', encoding='utf-8') as f:
+                ar_src = f.read()
+            ar = types.ModuleType('bs_autorun')
+            ar.__file__ = ar_path
+            ar.__package__ = ''
+            sys.modules['bs_autorun'] = ar
+            try:
+                exec(compile(ar_src, '<gclient.framework.autorun>', 'exec'),
+                     ar.__dict__)
+            except Exception:
+                sys.modules.pop('bs_autorun', None)
+                raise
+        ar_ok = ar.start()
+        builtins.bs_autorun = ar
+        _ar = ar.status()
+        print('AR_STATUS ok=%r live=%r pending=%d scripts=%r'
+              % (ar_ok, _ar['live'], _ar['pending'], _ar['scripts']))
+    except Exception:
+        print('AR_ERR')
+        traceback.print_exc()
+
     probe = os.path.join(BASE, 'probe.txt')
     if os.path.exists(probe):
         try:

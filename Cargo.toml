@@ -5,6 +5,7 @@ members = [
     "crates/bs-loader",
     "crates/bs-pack",
     "crates/bs-pyexec",
+    "crates/bs-spoofer",
 ]
 
 [workspace.package]

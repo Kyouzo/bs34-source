@@ -122,10 +122,10 @@ if errorlevel 1 (
 popd
 
 :: ============================================================
-:: C++ overlay + spoofer
+:: C++ overlay
 :: ============================================================
 
-call :step "C++ overlay + spoofer (cmake)"
+call :step "C++ overlay (cmake)"
 
 if not exist "%BUILD_CPP%\CMakeCache.txt" (
     echo   Configuring build-cpp...
@@ -134,7 +134,7 @@ if not exist "%BUILD_CPP%\CMakeCache.txt" (
     if errorlevel 1 goto fail
 )
 
-cmake --build "%BUILD_CPP%" --config Release --target bs_overlay bs_spoofer
+cmake --build "%BUILD_CPP%" --config Release --target bs_overlay
 if errorlevel 1 goto fail
 
 :: ============================================================

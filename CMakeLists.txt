@@ -59,53 +59,7 @@ set_target_properties(bs_overlay PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
 )
 
-# HWID spoofer: manual-mapped before the bridge, hooks the identity APIs in
-# system DLLs and keeps the trace files empty. No ImGui, no overlay code.
-add_library(bs_spoofer SHARED
-    src/spoofer/spoofer.cpp
-    src/spoofer/profile.cpp
-    src/spoofer/cleaner.cpp
-    src/spoofer/hooks_identity.cpp
-    src/spoofer/hooks_network.cpp
-    src/spoofer/hooks_storage.cpp
-    src/spoofer/hooks_com.cpp
-    src/spoofer/hooks_tpm.cpp
-    src/spoofer/hooks_memory.cpp
-    "${MINHOOK_DIR}/src/buffer.c"
-    "${MINHOOK_DIR}/src/hook.c"
-    "${MINHOOK_DIR}/src/trampoline.c"
-    "${MINHOOK_DIR}/src/hde/hde64.c"
-)
-target_include_directories(bs_spoofer PRIVATE
-    "${MINHOOK_DIR}/include"
-    "${MINHOOK_DIR}/src"
-    "${MINHOOK_DIR}/src/hde"
-    src/spoofer
-)
-target_compile_definitions(bs_spoofer PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS
-    _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000)
-target_link_libraries(bs_spoofer PRIVATE
-    advapi32 user32 iphlpapi dxgi dxguid ole32 oleaut32 wbemuuid bcrypt shell32
-)
+# The HWID spoofer is a Rust cdylib (crates/bs-spoofer), not a CMake target:
+# it must land with no CRT imports and an entry point of DllMain for the manual
+# map, which its cargo build already guarantees. Package it from target\release.
 
-if(MSVC)
-    set(SPOOFER_SOURCES
-        src/spoofer/spoofer.cpp
-        src/spoofer/profile.cpp
-        src/spoofer/cleaner.cpp
-        src/spoofer/hooks_identity.cpp
-        src/spoofer/hooks_network.cpp
-        src/spoofer/hooks_storage.cpp
-        src/spoofer/hooks_com.cpp
-        src/spoofer/hooks_tpm.cpp
-        src/spoofer/hooks_memory.cpp
-    )
-    set_source_files_properties(${SPOOFER_SOURCES} PROPERTIES
-        COMPILE_OPTIONS "/W4;/permissive-;/utf-8")
-endif()
-
-set_target_properties(bs_spoofer PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY         "${CMAKE_BINARY_DIR}/bin"
-    RUNTIME_OUTPUT_DIRECTORY_DEBUG   "${CMAKE_BINARY_DIR}/bin"
-    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
-)

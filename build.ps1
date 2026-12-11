@@ -44,12 +44,12 @@ if ($Clean) {
 Step 'Rust workspace (release)'
 Invoke-Native $cargo.Source @('build', '--workspace', '--release')
 
-Step 'C++ overlay + spoofer (cmake)'
+Step 'C++ overlay (cmake)'
 if (-not (Test-Path -LiteralPath (Join-Path $build_cpp 'CMakeCache.txt'))) {
     Write-Host '  configuring build-cpp'
     Invoke-Native $cmake.Source @('-S', $root, '-B', $build_cpp)
 }
-Invoke-Native $cmake.Source @('--build', $build_cpp, '--config', 'Release', '--target', 'bs_overlay', 'bs_spoofer')
+Invoke-Native $cmake.Source @('--build', $build_cpp, '--config', 'Release', '--target', 'bs_overlay')
 
 Step 'Packaging'
 $packageParams = @{ Out = $Out }

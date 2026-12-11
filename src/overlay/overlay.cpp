@@ -581,6 +581,25 @@ static int g_tab = 0;
 // The log is opened per call with FILE_SHARE_READ|WRITE: a persistent CRT
 // handle takes an exclusive lock and the log cannot be tailed while the game
 // runs, which is exactly when it is needed.
+// Both images live in the same process and the loader gives neither a console:
+// the game is a GUI-subsystem image. The first logger allocates one; the second
+// sees AllocConsole fail and reuses the handle the process already has.
+// /Zc:threadSafeInit- is on for the whole target, so this function-local static
+// costs a plain guard flag, not a TLS slot.
+static HANDLE ConsoleHandle()
+{
+    static HANDLE handle = []() -> HANDLE
+    {
+        if (AllocConsole())
+            SetConsoleTitleW(L"CiyE - runtime log");
+        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (h == nullptr || h == INVALID_HANDLE_VALUE)
+            return INVALID_HANDLE_VALUE;
+        return h;
+    }();
+    return handle;
+}
+
 static void Log(const char *fmt, ...)
 {
     char msg[1024];
@@ -594,10 +613,17 @@ static void Log(const char *fmt, ...)
     SYSTEMTIME st{};
     GetLocalTime(&st);
     char line[1152];
-    int n = snprintf(line, sizeof(line), "%02u:%02u:%02u %s\r\n",
+    int n = snprintf(line, sizeof(line), "%02u:%02u:%02u [overlay] %s\r\n",
                      st.wHour, st.wMinute, st.wSecond, msg);
     if (n <= 0)
         return;
+
+    HANDLE console = ConsoleHandle();
+    if (console != INVALID_HANDLE_VALUE)
+    {
+        DWORD console_written = 0;
+        WriteFile(console, line, (DWORD)n, &console_written, nullptr);
+    }
 
     HANDLE h = CreateFileW(LogPath().c_str(), FILE_APPEND_DATA,
                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
