@@ -698,6 +698,76 @@ try:
         except Exception:
             traceback.print_exc()
 
+    def _probe_err(tag):
+        # stderr of the embedded interpreter goes nowhere visible; keep the
+        # traceback on disk next to the probe output.
+        try:
+            p = os.path.join(BASE, tag + '_err.txt')
+            with open(p, 'w', encoding='utf-8') as f:
+                traceback.print_exc(file=f)
+        except Exception:
+            pass
+
+    probe_icons = os.path.join(BASE, 'probe_icons.txt')
+    if os.path.exists(probe_icons):
+        try:
+            os.remove(probe_icons)
+        except Exception:
+            pass
+        try:
+            _pi = os.path.join(BASE, 'probe_icons.py')
+            with open(_pi, 'r', encoding='utf-8') as _fpi:
+                _srcpi = _fpi.read()
+            exec(compile(_srcpi, _pi, 'exec'),
+                 {'BASE': BASE, 'mod': mod, '__file__': _pi, '__name__': '__bsicons__'})
+        except Exception:
+            _probe_err('probe_icons')
+
+    probe_dl = os.path.join(BASE, 'probe_dl.txt')
+    if os.path.exists(probe_dl):
+        try:
+            os.remove(probe_dl)
+        except Exception:
+            pass
+        try:
+            _pd = os.path.join(BASE, 'probe_dl.py')
+            with open(_pd, 'r', encoding='utf-8') as _fpd:
+                _srcpd = _fpd.read()
+            exec(compile(_srcpd, _pd, 'exec'),
+                 {'BASE': BASE, 'mod': mod, '__file__': _pd, '__name__': '__bsprobedl__'})
+        except Exception:
+            _probe_err('probe_dl')
+
+    probe_cov = os.path.join(BASE, 'probe_cov.txt')
+    if os.path.exists(probe_cov):
+        try:
+            os.remove(probe_cov)
+        except Exception:
+            pass
+        try:
+            _pc = os.path.join(BASE, 'probe_cov.py')
+            with open(_pc, 'r', encoding='utf-8') as _fpc:
+                _srcpc = _fpc.read()
+            exec(compile(_srcpc, _pc, 'exec'),
+                 {'BASE': BASE, 'mod': mod, '__file__': _pc, '__name__': '__bscov__'})
+        except Exception:
+            _probe_err('probe_cov')
+
+    probe_thumbs = os.path.join(BASE, 'probe_thumbs.txt')
+    if os.path.exists(probe_thumbs):
+        try:
+            os.remove(probe_thumbs)
+        except Exception:
+            pass
+        try:
+            _pt = os.path.join(BASE, 'probe_thumbs.py')
+            with open(_pt, 'r', encoding='utf-8') as _fpt:
+                _srcpt = _fpt.read()
+            exec(compile(_srcpt, _pt, 'exec'),
+                 {'BASE': BASE, 'mod': mod, '__file__': _pt, '__name__': '__bsthumbs__'})
+        except Exception:
+            _probe_err('probe_thumbs')
+
     dump = os.path.join(BASE, 'dump.txt')
     do_dump = False
     if os.path.exists(dump):

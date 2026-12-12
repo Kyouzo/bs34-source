@@ -25,7 +25,7 @@ $spoofer = Join-Path $rel 'bs_spoofer.dll'
 if (-not (Test-Path -LiteralPath $spoofer)) {
     throw 'Missing target\release\bs_spoofer.dll (run cargo build --workspace --release)'
 }
-foreach ($f in @('pyexec\cmd.py', 'pyexec\bs_runtime.py', 'pyexec\bs_movement.py')) {
+foreach ($f in @('pyexec\cmd.py', 'pyexec\bs_runtime.py', 'pyexec\bs_movement.py', 'pyexec\probe_icons.py', 'pyexec\probe_thumbs.py')) {
     if (-not (Test-Path -LiteralPath (Join-Path $root $f))) {
         throw "Missing $f"
     }
@@ -45,7 +45,9 @@ Copy-Item -LiteralPath (Join-Path $rel 'bs_loader.exe') -Destination $loader
     --file "bs_spoofer.dll=$spoofer" `
     --file "pyexec\cmd.py=$(Join-Path $root 'pyexec\cmd.py')" `
     --file "pyexec\bs_runtime.py=$(Join-Path $root 'pyexec\bs_runtime.py')" `
-    --file "pyexec\bs_movement.py=$(Join-Path $root 'pyexec\bs_movement.py')"
+    --file "pyexec\bs_movement.py=$(Join-Path $root 'pyexec\bs_movement.py')" `
+    --file "pyexec\probe_icons.py=$(Join-Path $root 'pyexec\probe_icons.py')" `
+    --file "pyexec\probe_thumbs.py=$(Join-Path $root 'pyexec\probe_thumbs.py')"
 if ($LASTEXITCODE -ne 0) {
     throw "bs_pack failed with exit code $LASTEXITCODE"
 }

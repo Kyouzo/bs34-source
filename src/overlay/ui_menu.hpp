@@ -214,6 +214,7 @@ namespace melora::menu
                     st.skinsPage = i;
                     st.skinOwnerSel = 0;
                     b.skinSel = 0;
+                    b.skinPreview = -1;
                     b.skinScroll = 0.f;
                     st.toast(std::string("Page: ") + kPages[i]);
                 }
@@ -243,7 +244,12 @@ namespace melora::menu
             float paneH = body.bottom() - top - (st.skinStatus.empty() ? 0.f : 22.f);
             const float ownerW = 240.f;
             const float listX = lx + ownerW + 18.f;
-            const float listW = body.right() - listX;
+            // The preview panel is part of the layout, not an overlay: the list
+            // gives up its right edge so no card ends up underneath the art.
+            const float pvW = 300.f, pvGap = 14.f;
+            const int pvIdx = b.skinPreview;
+            const bool pvOpen = pvIdx >= 0 && pvIdx < static_cast<int>(st.skinRows.size());
+            const float listW = body.right() - listX - (pvOpen ? pvW + pvGap : 0.f);
 
             // ---- Owner column ----
             Rect ownerBox = {lx, top, ownerW, paneH};
@@ -279,6 +285,7 @@ namespace melora::menu
                 {
                     st.skinOwnerSel = i;
                     b.skinSel = 0;
+                    b.skinPreview = -1;
                     b.skinScroll = 0.f;
                 }
                 oy += 38.f;
@@ -348,11 +355,17 @@ namespace melora::menu
 
                 r.fillRoundedRect(card, 12.f, sel ? th.accent.withAlpha(0.22f * alpha) : Color::FromRGB(255, 255, 255, hov ? 20 : 10).mulAlpha(alpha));
                 r.strokeRoundedRect(card, 12.f, sel ? th.accentHi.withAlpha(0.55f * alpha) : Color::FromRGB(255, 255, 255, 20).mulAlpha(alpha), 1.f);
-                r.fillRoundedRect({card.x + 10.f, card.y + 12.f, 4.f, rowH - 24.f}, 2.f,
-                                  row.swatch.withAlpha(alpha));
-                r.drawText(row.name, {card.x + 24.f, card.y + 6.f, card.w - 214.f, 22.f},
+                // Real skin art when the fetcher has it, generated swatch when not.
+                Rect thumb = {card.x + 8.f, card.y + 8.f, 64.f, rowH - 16.f};
+                r.fillRoundedRect(thumb, 8.f, Color::FromRGB(0, 0, 0, 70).mulAlpha(alpha));
+                if (!r.drawSkinIcon(row.type, row.item, thumb, alpha))
+                {
+                    r.fillRoundedRect({thumb.x + 2.f, thumb.y + 4.f, 4.f, thumb.h - 8.f}, 2.f,
+                                      row.swatch.withAlpha(alpha));
+                }
+                r.drawText(row.name, {card.x + 82.f, card.y + 6.f, card.w - 292.f, 22.f},
                            th.textBright.withAlpha(alpha), Font::Body14Med, Align::Left, true);
-                r.drawText(row.sub, {card.x + 24.f, card.y + 28.f, card.w - 214.f, 18.f},
+                r.drawText(row.sub, {card.x + 82.f, card.y + 28.f, card.w - 292.f, 18.f},
                            th.textMuted.withAlpha(alpha), Font::Sub12, Align::Left, true);
 
                 if (row.equipped)
@@ -384,7 +397,10 @@ namespace melora::menu
                 }
 
                 if (hov && inp.leftPressed)
+                {
                     b.skinSel = si;
+                    b.skinPreview = si;
+                }
             }
 
             if (shown.empty())
@@ -395,6 +411,76 @@ namespace melora::menu
                 r.drawText(empty, listBox, th.textMuted.withAlpha(alpha), Font::Body14, Align::Center);
             }
             r.popClip();
+
+            // Right-side preview: the full art of the clicked row at a size you
+            // can actually read, with the row's own actions next to it.
+            if (pvOpen)
+            {
+                const SkinRow &pr = st.skinRows[(size_t)pvIdx];
+                Rect pv = {body.right() - pvW, top, pvW, paneH};
+                r.fillRoundedRect(pv, 14.f, Color::FromRGB(255, 255, 255, 9).mulAlpha(alpha));
+                r.strokeRoundedRect(pv, 14.f, Color::FromRGB(255, 255, 255, 18).mulAlpha(alpha), 1.f);
+                r.pushClip(pv);
+
+                const float pad = 14.f;
+                // The art box is sized from the bitmap that is really on disk,
+                // not from a guessed shape: hero promos land at 1752x1000 and
+                // cards at 128x128, and either can be missing while Python is
+                // still fetching. The classic shapes below only drive the
+                // placeholder before the file exists.
+                Rect slot = {pv.x + pad, pv.y + pad, pv.w - pad * 2.f, pv.h * 0.62f};
+                Rect img = slot;
+                if (!r.skinIconFit(pr.type, pr.item, slot, img))
+                {
+                    const float artAr = pr.type == 1 ? 1.752f : 3.09f;
+                    float imgH = slot.w / artAr;
+                    if (imgH > slot.h) imgH = slot.h;
+                    img = {slot.x, slot.y, slot.w, imgH};
+                    r.fillRoundedRect(img, 12.f, Color::FromRGB(0, 0, 0, 80).mulAlpha(alpha));
+                    r.fillRoundedRect({img.x + img.w * .38f, img.y + 20.f, img.w * .24f, img.h - 40.f},
+                                      8.f, pr.swatch.withAlpha(alpha));
+                }
+                else
+                {
+                    r.fillRoundedRect({img.x - 10.f, img.y - 10.f, img.w + 20.f, img.h + 20.f},
+                                      14.f, Color::FromRGB(0, 0, 0, 80).mulAlpha(alpha));
+                    r.drawSkinIconLarge(pr.type, pr.item, img, alpha);
+                }
+
+                const char *kind = pr.type == 1   ? "Character"
+                                   : pr.type == 2 ? "Gun"
+                                   : pr.type == 3 ? "Knife"
+                                                  : "Item";
+                Rect badge = {img.x + 10.f, img.y + 10.f, 88.f, 22.f};
+                r.fillRoundedRect(badge, 8.f, Color::FromRGB(0, 0, 0, 130).mulAlpha(alpha));
+                r.drawText(kind, badge, th.textBright.withAlpha(alpha), Font::Sub12, Align::Center);
+
+                Rect closeBtn = {img.right() - 34.f, img.y + 10.f, 24.f, 24.f};
+                if (ui::glassButton(r, st, inp, "X", closeBtn, alpha, false))
+                    b.skinPreview = -1;
+
+                float ty = img.bottom() + 12.f;
+                r.drawText(pr.name, {pv.x + pad, ty, pv.w - pad * 2.f, 22.f},
+                           th.textBright.withAlpha(alpha), Font::Body14Med, Align::Left, true);
+                ty += 22.f;
+                r.drawText(pr.sub, {pv.x + pad, ty, pv.w - pad * 2.f, 18.f},
+                           th.textMuted.withAlpha(alpha), Font::Sub12, Align::Left, true);
+                ty += 24.f;
+                if (pr.equipped)
+                {
+                    r.drawText("Active in game", {pv.x + pad, ty, pv.w - pad * 2.f, 18.f},
+                               th.accentHi.withAlpha(alpha), Font::Sub12, Align::Left);
+                }
+
+                Rect applyBtn = {pv.x + pad, pv.bottom() - pad - 38.f, pv.w - pad * 2.f, 38.f};
+                if (ui::glassButton(r, st, inp, pr.isDefault ? "Restore default" : "Apply skin",
+                                    applyBtn, alpha, true))
+                {
+                    st.request(UiRequestKind::ApplySkin, pr.item, pr.type);
+                    b.skinSel = pvIdx;
+                }
+                r.popClip();
+            }
 
             if (!st.skinStatus.empty())
             {

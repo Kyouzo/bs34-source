@@ -3018,6 +3018,10 @@ static HWND FindGameWindow()
 
 static DWORD WINAPI InitThread(LPVOID)
 {
+    // Skin thumbnails live next to the other IPC artefacts. Resolved once here:
+    // PathBase() probes the module list and is not cheap enough for a draw call.
+    bsui::g_icon_dir = IpcDir() + L"\\skin_icons";
+    CreateDirectoryW(bsui::g_icon_dir.c_str(), nullptr);
     Sleep(2000);
     for (int i = 0; i < 120; ++i)
     {

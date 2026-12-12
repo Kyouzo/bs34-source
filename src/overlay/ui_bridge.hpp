@@ -89,6 +89,10 @@ struct Bridge {
 
 static Bridge *g_ui = nullptr;
 
+// Set by overlay.cpp once the IPC root resolves. Renderer reads thumbnails
+// from `<ipc>\skin_icons` on demand.
+static std::wstring g_icon_dir;
+
 // ---------------------------------------------------------------------------
 // WndProc -> frame message queues. Drained once per open frame.
 // ---------------------------------------------------------------------------
@@ -1176,6 +1180,7 @@ inline void BuildSkinPane(AppState &st)
     {
         st.skinOwnerSel = 0;
         st.bs.skinSel = 0;
+        st.bs.skinPreview = -1;
         st.bs.skinScroll = 0.f;
         g_ui->builtOwner = -1;
     }
@@ -1215,6 +1220,7 @@ inline void BuildSkinPane(AppState &st)
         ownerCount != g_ui->builtOwnerCount)
     {
         st.bs.skinSel = 0;
+        st.bs.skinPreview = -1;
         st.bs.skinScroll = 0.f;
         g_ui->builtPage = st.skinsPage;
         g_ui->builtOwner = st.skinOwnerSel;
@@ -1244,6 +1250,8 @@ inline void BuildSkinPane(AppState &st)
 
     st.bs.skinSel = std::clamp(st.bs.skinSel, 0,
                                st.skinRows.empty() ? 0 : static_cast<int>(st.skinRows.size()) - 1);
+    if (st.bs.skinPreview >= static_cast<int>(st.skinRows.size()))
+        st.bs.skinPreview = -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -1443,7 +1451,12 @@ inline void EnsureInit()
     }
 
     if (g_ui)
+    {
+        // The icon dir comes from the init thread; the render thread can win
+        // that race, so re-arm it here. setIconDir is a no-op when unchanged.
+        g_ui->rnd.setIconDir(g_icon_dir);
         return;
+    }
 
     Bridge *b = new Bridge();
     if (!b->rnd.initDevice())
@@ -1459,6 +1472,7 @@ inline void EnsureInit()
     g_initFailLogged = false;
     b->hwnd = g_hwnd;
     b->device = g_device;
+    b->rnd.setIconDir(g_icon_dir);
     b->st.menuAnim = 0.f;
     b->st.menuInit = false;
 

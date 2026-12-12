@@ -335,6 +335,7 @@ struct BsUi {
     // Skins browser
     int   skinPage = 0;      // 0=Characters, 1=Knives, 2=Guns, 3=Inventory
     int   skinSel = 0;       // selected skin row
+    int   skinPreview = -1;  // row index shown in the side preview panel
     float skinScroll = 0.f;  // list scroll offset in px
     bool  autoSkin = false;
     bool  skinCurrent = false;

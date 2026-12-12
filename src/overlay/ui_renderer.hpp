@@ -16,10 +16,14 @@
 #include <d2d1_1.h>
 #include <d2d1effects.h>
 #include <dwrite.h>
+#include <wincodec.h>
+#include <objbase.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <cmath>
 #include "ui_state.hpp"
@@ -128,6 +132,29 @@ public:
     ComPtr<ID2D1Bitmap1> assetBmp;
     const uint8_t* assetSrc = nullptr;
     int clipDepth = 0;
+
+    // Skin thumbnails: WebP on disk, decoded through WIC and kept as D2D
+    // bitmaps keyed by file stem. A slot with `tried` set and no bitmap is a
+    // confirmed miss and is never retried.
+    struct IconSlot {
+        ComPtr<ID2D1Bitmap1> bmp;
+        int w = 0;
+        int h = 0;
+        bool tried = false;
+        ULONGLONG nextTry = 0;
+        ULONGLONG lastUse = 0;
+    };
+    std::unordered_map<std::string, IconSlot> iconCache;      // 128 px card thumbs
+    std::unordered_map<std::string, IconSlot> iconCacheLarge; // 512 px preview art
+    std::wstring iconDir;
+    ComPtr<IWICImagingFactory> wicFactory;
+
+    void setIconDir(const std::wstring& dir) {
+        if (iconDir == dir) return;
+        iconDir = dir;
+        iconCache.clear();
+        iconCacheLarge.clear();
+    }
 
     // Direct2D needs a device created with D3D11_CREATE_DEVICE_BGRA_SUPPORT:
     // the engine's device has no such flag, so D2D1CreateDevice returns
@@ -703,7 +730,178 @@ public:
         dc->DrawBitmap(assetBmp.Get(), &d, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     }
 
-    static std::wstring toWide(const std::string& s) {        if (s.empty()) return L"";
+    // Decodes one WebP file into a D2D bitmap. WebP has no GDI+ decoder, but
+    // Windows ships a WIC codec for it; the machine has "Microsoft Webp Decoder".
+    // `maxEdge` caps the decoded edge: a 64 px card and a 280 px preview want
+    // very different amounts of memory per file.
+    bool loadIconFile(const std::wstring& path, IconSlot& slot, UINT maxEdge = 128) {
+        if (!dc) return false;
+        if (!wicFactory) {
+            // WIC is a COM server; the render thread has never talked to COM
+            // before this point. S_FALSE and RPC_E_CHANGED_MODE are both fine:
+            // the apartment exists either way.
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                          IID_PPV_ARGS(&wicFactory));
+            if (FAILED(hr) || !wicFactory) return false;
+        }
+        ComPtr<IWICBitmapDecoder> dec;
+        if (FAILED(wicFactory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                        WICDecodeMetadataCacheOnDemand, &dec)))
+            return false;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (FAILED(dec->GetFrame(0, &frame))) return false;
+        ComPtr<IWICFormatConverter> conv;
+        if (FAILED(wicFactory->CreateFormatConverter(&conv))) return false;
+        if (FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+                                    nullptr, 0.f, WICBitmapPaletteTypeCustom)))
+            return false;
+        UINT w = 0, h = 0;
+        if (FAILED(conv->GetSize(&w, &h)) || !w || !h || w > 4096 || h > 4096) return false;
+        // Cards draw these at 64 px; decoding at native size would keep a few
+        // hundred megabytes of D2D bitmaps alive for no visible gain.
+        IWICBitmapSource *src = conv.Get();
+        ComPtr<IWICBitmapScaler> scaler;
+        const UINT kMaxIconEdge = maxEdge;
+        if (w > kMaxIconEdge || h > kMaxIconEdge) {
+            const float s = (float)kMaxIconEdge / (float)(w > h ? w : h);
+            const UINT sw = (UINT)(w * s + .5f), sh = (UINT)(h * s + .5f);
+            if (SUCCEEDED(wicFactory->CreateBitmapScaler(&scaler)) &&
+                SUCCEEDED(scaler->Initialize(conv.Get(), sw, sh, WICBitmapInterpolationModeFant))) {
+                src = scaler.Get();
+                w = sw;
+                h = sh;
+            }
+        }
+        std::vector<uint8_t> px((size_t)w * (size_t)h * 4);
+        if (FAILED(src->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data()))) return false;
+        D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.f, 96.f);
+        if (FAILED(dc->CreateBitmap(D2D1::SizeU(w, h), px.data(), w * 4, props, &slot.bmp))) return false;
+        slot.w = (int)w;
+        slot.h = (int)h;
+        return true;
+    }
+
+    // Drops the coldest quarter of a full icon cache. A wholesale clear() forced
+    // every visible row to decode again on the very next frame, which is a
+    // decode storm exactly when the grid scrolls past `cap` distinct rows.
+    static void evictCold(std::unordered_map<std::string, IconSlot>& cache, size_t cap) {
+        const size_t drop = std::max<size_t>(1, cap / 4);
+        std::vector<std::pair<ULONGLONG, std::string>> cold;
+        cold.reserve(cache.size());
+        for (const auto& kv : cache) cold.emplace_back(kv.second.lastUse, kv.first);
+        const size_t n = std::min(drop, cold.size());
+        if (!n) {
+            cache.clear();
+            return;
+        }
+        std::nth_element(cold.begin(), cold.begin() + (n - 1), cold.end());
+        for (size_t i = 0; i < n; ++i) cache.erase(cold[i].second);
+    }
+
+    // Resolves and caches the bitmap behind one row. Split out of the draw call
+    // because the preview panel has to know the real aspect before it can size
+    // the backdrop to the art instead of to a guessed shape.
+    IconSlot* touchIcon(int type, uint32_t item, UINT maxEdge,
+                        std::unordered_map<std::string, IconSlot>& cache,
+                        size_t cap, bool hd) {
+        if (!dc || iconDir.empty() || type <= 0 || item == 0) return nullptr;
+        char stem[48];
+        snprintf(stem, sizeof(stem), "%d_%u", type, (unsigned)item);
+        std::string key(stem);
+        if (hd) key += "#hd";
+        auto it = cache.find(key);
+        if (it == cache.end()) {
+            if (cache.size() >= cap) evictCold(cache, cap);
+            it = cache.emplace(key, IconSlot{}).first;
+        }
+        IconSlot& slot = it->second;
+        // A miss is retried every few seconds: Python streams the files in
+        // behind the open menu, so the row that was empty has to fill itself.
+        const ULONGLONG now = GetTickCount64();
+        if (!slot.bmp && (!slot.tried || now >= slot.nextTry)) {
+            slot.tried = true;
+            slot.bmp.Reset();
+            slot.w = slot.h = 0;
+            // <stem>_xl.webp is the 1752x1000 promo art Python pulls for
+            // heroes; everything else only ever has the 128 px CDN icon.
+            if (hd)
+                loadIconFile(iconDir + L"\\" + toWide(stem) + L"_xl.webp", slot, maxEdge);
+            if (!slot.bmp || slot.w <= 0 || slot.h <= 0)
+                loadIconFile(iconDir + L"\\" + toWide(stem) + L".webp", slot, maxEdge);
+            slot.nextTry = now + 4000;
+        }
+        if (!slot.bmp || slot.w <= 0 || slot.h <= 0) return nullptr;
+        slot.lastUse = now;
+        // The XL art lands seconds after the icon. Upgrade the slot in place
+        // instead of waiting for the cache to evict the 128 px fallback.
+        if (hd && slot.w <= 160 && now >= slot.nextTry) {
+            slot.nextTry = now + 4000;
+            IconSlot xl;
+            if (loadIconFile(iconDir + L"\\" + toWide(stem) + L"_xl.webp", xl, maxEdge) &&
+                xl.w > slot.w) {
+                slot.bmp = xl.bmp;
+                slot.w = xl.w;
+                slot.h = xl.h;
+            }
+        }
+        return &slot;
+    }
+
+    // Where the row's art actually lands inside `box`, keeping its own aspect
+    // and never stretching a 128 px icon past 1.75x. False when there is no
+    // file yet, so callers can draw their placeholder at the classic shape.
+    bool skinIconFit(int type, uint32_t item, const Rect& box, Rect& out) {
+        IconSlot* slot = touchIcon(type, item, 512, iconCacheLarge, 24, true);
+        if (!slot || box.w <= 0.f || box.h <= 0.f) return false;
+        const float ar = (float)slot->w / (float)slot->h;
+        float w = box.w, h = w / ar;
+        if (h > box.h) { h = box.h; w = h * ar; }
+        if (w > (float)slot->w * 1.75f) { w = (float)slot->w * 1.75f; h = w / ar; }
+        out = {box.x + (box.w - w) * .5f, box.y + (box.h - h) * .5f, w, h};
+        return true;
+    }
+
+    // Draws ipc/skin_icons/<type>_<item>.webp contained in `box`.
+    // Returns false when there is no image, so callers can fall back to a swatch.
+    // `maxEdge` picks the decode size and with it the cache: 64 px for the
+    // inline card thumb, 512 px for the preview panel (a 128 px bitmap scaled
+    // up to 280 px is visibly mush).
+    bool drawSkinIconEx(int type, uint32_t item, const Rect& box, float opacity,
+                        UINT maxEdge, std::unordered_map<std::string, IconSlot>& cache,
+                        size_t cap, bool hd = false) {
+        if (box.w <= 0.f || box.h <= 0.f) return false;
+        IconSlot* slot = touchIcon(type, item, maxEdge, cache, cap, hd);
+        if (!slot) return false;
+        const float ar = (float)slot->w / (float)slot->h;
+        float w = box.w, h = w / ar;
+        if (h > box.h) { h = box.h; w = h * ar; }
+        if (hd && w > (float)slot->w * 1.75f) { w = (float)slot->w * 1.75f; h = w / ar; }
+        Rect d = {box.x + (box.w - w) * .5f, box.y + (box.h - h) * .5f, w, h};
+        D2D1_RECT_F dd = d.d2d();
+        dc->DrawBitmap(slot->bmp.Get(), &dd, opacity,
+                       hd ? D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+                          : D2D1_INTERPOLATION_MODE_LINEAR);
+        return true;
+    }
+
+    bool drawSkinIcon(int type, uint32_t item, const Rect& box, float opacity = 1.f) {
+        // The card thumb is 64x40: decoding the 128 px file was four times the
+        // pixels and four times the D2D memory for nothing visible.
+        return drawSkinIconEx(type, item, box, opacity, 64, iconCache, 2048);
+    }
+
+    // Preview art: fewer, larger bitmaps. 512 px keeps the panel crisp at the
+    // 272 px box without holding the whole catalog at full resolution.
+    bool drawSkinIconLarge(int type, uint32_t item, const Rect& box, float opacity = 1.f) {
+        return drawSkinIconEx(type, item, box, opacity, 512, iconCacheLarge, 24, true);
+    }
+
+    static std::wstring toWide(const std::string& s) {
+        if (s.empty()) return L"";
         int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
         std::wstring ws(n, 0);
         MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &ws[0], n);

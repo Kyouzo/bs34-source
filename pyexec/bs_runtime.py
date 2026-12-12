@@ -38,6 +38,7 @@ STATE_PATH = os.path.join(IPC_DIR, "state.bin")
 CFG_PATH = os.path.join(IPC_DIR, "cfg.bin")
 CATALOG_PATH = os.path.join(IPC_DIR, "catalog.bin")
 ERR_PATH = os.path.join(IPC_DIR, "runtime_err.txt")
+ICON_DIR = os.path.join(IPC_DIR, "skin_icons")
 
 CFG_MAGIC = 0x42534346
 STATE_MAGIC = 0x42535331
@@ -1039,6 +1040,9 @@ def _index_item_templates():
 
     heroes, guns = {}, {}
     template_items = {}
+    icon_rows = {}
+    xl_names = {}
+    hero_of_iid, hero_base_icon = {}, {}
     levels, roots, catalog_items = {}, {}, {}
     try:
         import gclient.data.lobby_item_upgrade_data as upgrades
@@ -1073,6 +1077,10 @@ def _index_item_templates():
                 ):
                     continue
                 _model_to_hero[int(proto["model_id"])] = hid
+                hero_of_iid[iid] = hid
+                skin_icon = int(proto.get("icon") or 0)
+                if sid == 0 and skin_icon:
+                    hero_base_icon.setdefault(hid, skin_icon)
                 key = (hid, sid)
                 if key not in heroes or iid < heroes[key][2]:
                     heroes[key] = (
@@ -1082,6 +1090,14 @@ def _index_item_templates():
                         _pack_tag(HERO_NAMES.get(hid, name)),
                         _bytes(name, 48),
                     )
+                    icon_rows[(1, iid)] = skin_icon
+                    # HD art is keyed by the skin's own item id and nothing
+                    # else. The small-number img_c_role_<n> entries are a
+                    # global skin sequence (n=10 is a KATYA promo, n=32 a JET
+                    # one), and img_c_role_<hero_id> is the BASE outfit banner,
+                    # so both painted the wrong picture over alternate
+                    # outfits. No promo for an id means the 128 px card icon.
+                    xl_names[(1, iid)] = ["img_c_role_%d.png" % iid]
                 continue
             if int(proto.get("quality") or 0) < 4:
                 continue
@@ -1125,14 +1141,27 @@ def _index_item_templates():
                     1 if typ == 2 else 2,
                     _bytes(label, 48),
                 )
+                icon_rows[(typ, tid)] = int(proto.get("icon") or 0)
         except (KeyError, TypeError, ValueError):
             continue
     _resolve_asset_variant.template_items = template_items
     _resolve_asset_variant.template_revision = (id(lobby.data), len(lobby.data))
+    # A skin whose own icon id has no art still gets the hero's base portrait
+    # instead of an empty swatch.
+    for iid, hid in hero_of_iid.items():
+        if not icon_rows.get((1, iid)):
+            icon_rows[(1, iid)] = hero_base_icon.get(hid, 0)
     hero_rows = sorted(heroes.values())[:MAX_HERO]
     gun_rows = sorted(guns.values(), key=lambda row: (row[1], -row[2], row[0]))[
         :MAX_GUN
     ]
+    # Menu order doubles as download priority: heroes first, then guns, then
+    # knives, exactly as the Skins tab lists them.
+    icon_order = [(1, row[2]) for row in hero_rows]
+    icon_order += [(2 if row[3] == 1 else 3, row[0]) for row in gun_rows]
+    _index_item_templates.icon_rows = icon_rows
+    _index_item_templates.icon_order = icon_order
+    _index_item_templates.xl_names = xl_names
     buf = bytearray(CAT_HEAD_SIZE + (len(hero_rows) + len(gun_rows)) * CAT_ENTRY_SIZE)
     struct.pack_into(
         CAT_HEAD_FMT, buf, 0, CATALOG_MAGIC, VERSION, len(hero_rows), len(gun_rows)
@@ -1153,6 +1182,615 @@ def _save_template_cache(force=False):
         _save_template_cache.rebuilt = True
     except Exception:
         _sys_log(traceback.format_exc())
+
+
+# ---------------------------------------------------------------------------
+# Skin thumbnails.
+#
+# The menu shows the real art for every catalog row, so each (type, item) pair
+# needs one image on disk at <ipc>/skin_icons/<type>_<item>.webp. The game's
+# own cloud-res CDN serves them unauthenticated; the name comes from
+# ui_icon_data by icon id, the md5 from the live spike_cloud_res table.
+#
+# Downloads are paced from the story tick: one file per tick behind a 0.35 s
+# gate, skipped while a match is running so a live game never competes with
+# the fetch for the GIL.
+# ---------------------------------------------------------------------------
+ICON_URL_BASE = "https://g83naxx1ena.gph.easebar.com:443/cloudres_lts"
+
+_icon_cursor = 0
+_icon_next_t = 0.0
+_icon_ok = 0
+_icon_miss = 0
+_icon_fail = 0
+_icon_done = False
+_icon_md5_cache = None
+_icon_md5_waits = 0
+# Rows whose first attempt missed go back into a queue so a table that was
+# not ready yet (or a dropped fetch) gets a second and third pass instead of
+# leaving that skin blank for the whole session.
+_icon_queue = None
+_icon_retry = []
+_icon_retry_set = set()
+_icon_retry_rounds = 0
+_icon_canary = None
+# Fetching happens here, not on the tick: urlopen blocks for as long as the
+# CDN takes, and doing that on the game thread is what made the fps dip.
+ICON_WORKERS = 2
+_icon_jobs = None
+_icon_threads = None
+_icon_tls = None
+_icon_inflight = 0
+_icon_trace_n = 0
+_icon_trace_last = ("", 0.0)
+# Heroes also ship a 1752x1000 promo image. One attempt per row per session:
+# a miss there falls straight through to the 128 px icon.
+_icon_xl_tried = set()
+_icon_xl_ok = 0
+ICON_TRACE_PATH = os.path.join(IPC_DIR, "icons_trace.txt")
+
+
+def _icon_md5s():
+    """name -> md5, exact and lowercased.
+
+    The live table arrives with the client env; an empty result is never
+    cached, so the pump can retry on a later tick instead of latching an
+    empty map and missing every icon for the rest of the session.
+    """
+    global _icon_md5_cache
+    if _icon_md5_cache is not None:
+        return _icon_md5_cache
+    raw = None
+    g = globals().get("genv") or getattr(builtins, "genv", None)
+    table = getattr(g, "gdl_spike_cloud_res", None)
+    if isinstance(table, dict) and table:
+        raw = table
+    if raw is None:
+        import json
+
+        bases = [os.getcwd(), os.path.dirname(BS_ROOT), BS_ROOT]
+        cloud_dir = getattr(g, "cloud_res_dir", None)
+        if isinstance(cloud_dir, str) and cloud_dir:
+            # <root>/LocalData/CloudResCache -> <root>
+            bases.append(os.path.dirname(os.path.dirname(cloud_dir)))
+        for base in bases:
+            p = os.path.join(base, "LocalData", "Patch", "spike_cloud_res.txt")
+            try:
+                with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                    raw = json.load(f)
+                break
+            except Exception:
+                raw = None
+    exact, lower = {}, {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if isinstance(k, str) and isinstance(v, str) and v:
+                exact[k] = v
+                lower.setdefault(k.lower(), v)
+    if not exact:
+        return exact, lower
+    _icon_md5_cache = (exact, lower)
+    return _icon_md5_cache
+
+
+_icon_last_diag = ""
+
+
+def _icon_field(rec, key):
+    """One string field off a game record, whatever its container shape.
+
+    SplitData rows answer .get(), some builds hand back a plain dict, and a
+    few protos only expose attributes. All three are tried; a localized value
+    ({"en": ...}) is unwrapped to its first non-empty entry.
+    """
+    val = None
+    get = getattr(rec, "get", None)
+    if callable(get):
+        try:
+            val = get(key)
+        except Exception:
+            val = None
+    if val is None:
+        try:
+            val = getattr(rec, key, None)
+        except Exception:
+            val = None
+    if val is None:
+        attrs = getattr(rec, "__dict__", None)
+        if isinstance(attrs, dict):
+            val = attrs.get(key)
+    if isinstance(val, dict):
+        val = val.get("en") or next((v for v in val.values() if v), None)
+    elif isinstance(val, (list, tuple)):
+        val = next((v for v in val if v), None)
+    return val if isinstance(val, str) else None
+
+
+def _icon_names(icon_id):
+    """Candidate path fragments for a ui_icon_data id, in preference order.
+
+    The live table is a SplitData that answers .get() itself; earlier builds
+    wrapped the mapping in another object with a .data attribute, so both
+    shapes are accepted. ui_icon_path is the skin art, default_icon_path the
+    fallback family art, and the table also uses test.png as a placeholder
+    whose md5 is not a real image: that one is dropped here.
+    """
+    global _icon_last_diag
+    _icon_last_diag = "no-id"
+    if not icon_id:
+        return ()
+    try:
+        import gclient.data.ui_icon_data as uic
+    except Exception as ex:
+        _icon_last_diag = "no-module %r" % (ex,)
+        return ()
+    try:
+        table = getattr(uic, "data", None)
+    except Exception as ex:
+        _icon_last_diag = "no-table %r" % (ex,)
+        return ()
+    if table is None:
+        _icon_last_diag = "table-none"
+        return ()
+    try:
+        inner = getattr(table, "data", None)
+    except Exception:
+        inner = None
+    diag = []
+    rec = None
+    src_used = None
+    for tag, src in (("inner", inner), ("table", table)):
+        if src is None:
+            diag.append("%s=None" % tag)
+            continue
+        get = getattr(src, "get", None)
+        if not callable(get):
+            diag.append("%s=%s(no get)" % (tag, type(src).__name__))
+            continue
+        try:
+            got = get(int(icon_id))
+        except Exception as ex:
+            diag.append("%s.get!!%r" % (tag, ex))
+            continue
+        if got is None:
+            diag.append("%s.get=None" % tag)
+            continue
+        if isinstance(got, dict) or callable(getattr(got, "get", None)):
+            rec, src_used = got, tag
+            break
+        if _icon_field(got, "ui_icon_path") or _icon_field(got, "default_icon_path"):
+            rec, src_used = got, tag
+            break
+        diag.append("%s.get=%s" % (tag, type(got).__name__))
+    if rec is None:
+        _icon_last_diag = "no-rec " + " ".join(diag[:3])
+        return ()
+    out = []
+    for key in ("ui_icon_path", "default_icon_path"):
+        val = _icon_field(rec, key)
+        if not val or not val.strip():
+            continue
+        val = val.strip()
+        if val.rsplit("/", 1)[-1].lower() == "test.png":
+            continue
+        if val not in out:
+            out.append(val)
+    _icon_last_diag = "%s rec=%s names=%d" % (src_used, type(rec).__name__, len(out))
+    return tuple(out)
+
+
+def _icon_local_cache(url):
+    """The game's own cloud-res cache path for a URL, if it is already there."""
+    g = globals().get("genv") or getattr(builtins, "genv", None)
+    fn = getattr(g, "GetCloudResDirByUrl", None)
+    if not callable(fn):
+        return None
+    try:
+        path = fn(url)
+    except Exception:
+        return None
+    if isinstance(path, str) and path and os.path.isfile(path):
+        return path
+    return None
+
+
+def _icon_conn(host):
+    """One keep-alive HTTPS socket per worker thread.
+
+    urlopen builds a fresh TLS session for every request; the handshake CPU
+    lands in this interpreter and the game feels it as stutter.
+    """
+    import http.client
+    import ssl
+    import threading
+
+    global _icon_tls
+    if _icon_tls is None:
+        _icon_tls = threading.local()
+    conn = getattr(_icon_tls, "conn", None)
+    if conn is not None and getattr(_icon_tls, "host", None) == host:
+        return conn
+    _icon_conn_close()
+    ctx = ssl._create_unverified_context()
+    conn = http.client.HTTPSConnection(host, 443, timeout=8, context=ctx)
+    _icon_tls.conn = conn
+    _icon_tls.host = host
+    return conn
+
+
+def _icon_conn_close():
+    conn = getattr(_icon_tls, "conn", None) if _icon_tls is not None else None
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if _icon_tls is not None:
+        _icon_tls.conn = None
+        _icon_tls.host = None
+
+
+def _icon_fetch(url, dst):
+    """GET one cloud-res object and write it only if it is a real WebP."""
+    scheme, _, rest = url.partition("://")
+    host, _, path = rest.partition("/")
+    host = host.split(":", 1)[0]
+    if scheme != "https" or not host or not path:
+        return False
+    body = b""
+    for attempt in (0, 1):
+        conn = _icon_conn(host)
+        try:
+            conn.request(
+                "GET",
+                "/" + path,
+                headers={"User-Agent": "UnityPlayer/2021.3.45f1", "Connection": "keep-alive"},
+            )
+            resp = conn.getresponse()
+            status = int(getattr(resp, "status", 200) or 200)
+            body = resp.read(4 * 1024 * 1024) if status == 200 else b""
+            if status != 200:
+                return False
+            break
+        except Exception:
+            # The CDN drops pooled sockets whenever it likes: bin it and let
+            # the second pass open a fresh one before the row counts as a miss.
+            _icon_conn_close()
+            if attempt:
+                raise
+    if len(body) < 16 or body[:4] != b"RIFF" or body[8:12] != b"WEBP":
+        return False
+    return _write(dst, body)
+
+
+def _icon_trace(msg):
+    """Append-only breadcrumb: the pump has no other way to explain itself."""
+    global _icon_trace_n, _icon_trace_last
+    try:
+        now = time.time()
+        # The tick calls the pump every frame; an unchanged state would eat
+        # the whole line budget before the first row is attempted.
+        if msg == _icon_trace_last[0] and now - _icon_trace_last[1] < 30.0:
+            return
+        _icon_trace_last = (msg, now)
+        if _icon_trace_n == 0:
+            try:
+                os.remove(ICON_TRACE_PATH)
+            except OSError:
+                pass
+        if _icon_trace_n > 400:
+            return
+        line = "%s %s\n" % (time.strftime("%H:%M:%S"), msg)
+        with open(ICON_TRACE_PATH, "a", encoding="utf-8") as f:
+            f.write(line)
+        _icon_trace_n += 1
+    except Exception:
+        pass
+
+
+def _purge_stale_xl():
+    """Drop every cached promo once, so pre-fix art cannot survive the upgrade.
+
+    Older builds resolved HD art through the bare hero id, which handed the
+    same base-outfit promo to every skin of that hero. Those files sit in
+    <ipc>/skin_icons and the renderer prefers them, so a corrected name policy
+    alone would keep showing the wrong picture. Marker-guarded: one sweep.
+    """
+    marker = os.path.join(IPC_DIR, "xl_purge_v2")
+    if os.path.exists(marker):
+        return 0
+    dropped = 0
+    try:
+        names = os.listdir(ICON_DIR)
+    except OSError:
+        names = ()
+    for name in names:
+        if not name.endswith("_xl.webp"):
+            continue
+        try:
+            os.remove(os.path.join(ICON_DIR, name))
+            dropped += 1
+        except OSError:
+            pass
+    try:
+        _write(marker, b"%d\n" % dropped)
+    except Exception:
+        pass
+    _icon_trace("xl purge %d" % dropped)
+    return dropped
+
+
+def _icon_table_dead(rows):
+    """True when ui_icon_data cannot resolve any of the catalog's own icon ids.
+
+    Separates "this skin has no art" from "the table has not loaded yet":
+    while the table is empty the pump holds its place instead of spending
+    rows it could never fill.
+    """
+    global _icon_canary
+    if _icon_canary is None:
+        _icon_canary = [v for v in rows.values() if v][:5]
+    if not _icon_canary:
+        return False
+    return not any(_icon_names(v) for v in _icon_canary)
+
+
+def _icon_park(typ, item):
+    """Queue a row for a later pass; bounded so a dead table cannot spin."""
+    global _icon_retry
+    key = (typ, item)
+    if key in _icon_retry_set or len(_icon_retry) >= 4000:
+        return
+    _icon_retry_set.add(key)
+    _icon_retry.append(key)
+
+
+def _icon_store(url, dst):
+    """One thumbnail onto disk: the game's cache first, then the CDN."""
+    src = _icon_local_cache(url)
+    body = None
+    if src:
+        try:
+            with open(src, "rb") as f:
+                body = f.read(4 * 1024 * 1024)
+        except OSError:
+            body = None
+    if (
+        body
+        and len(body) >= 16
+        and body[:4] == b"RIFF"
+        and body[8:12] == b"WEBP"
+        and _write(dst, body)
+    ):
+        return True
+    return _icon_fetch(url, dst)
+
+
+def _icon_worker_body(jobs):
+    global _icon_ok, _icon_fail, _icon_inflight, _icon_xl_ok
+    while True:
+        job = jobs.get()
+        if job is None:
+            return
+        typ, item, url, dst, name = job[:5]
+        is_xl = len(job) > 5
+        try:
+            ok = _icon_store(url, dst)
+        except Exception as ex:
+            ok = False
+            if _icon_fail <= 6:
+                _icon_trace("fail-exc t=%d item=%d err=%r" % (typ, item, ex))
+        if is_xl:
+            if ok:
+                _icon_xl_ok += 1
+            elif _icon_xl_ok <= 3:
+                _icon_trace("xl-miss t=%d item=%d name=%r" % (typ, item, name))
+            _icon_inflight -= 1
+            continue
+        if ok:
+            _icon_ok += 1
+            if _icon_ok <= 3:
+                _icon_trace("ok t=%d item=%d name=%r" % (typ, item, name))
+        else:
+            _icon_fail += 1
+            _icon_park(typ, item)
+            if _icon_fail <= 6:
+                _icon_trace("fail t=%d item=%d name=%r" % (typ, item, name))
+        _icon_inflight -= 1
+
+
+def _icon_start_workers():
+    """Start the fetch pool once; False means threads are unavailable."""
+    global _icon_jobs, _icon_threads
+    if _icon_threads is not None:
+        return _icon_threads
+    try:
+        import queue
+        import threading
+
+        jobs = queue.Queue()
+        for index in range(ICON_WORKERS):
+            t = threading.Thread(
+                target=_icon_worker_body,
+                args=(jobs,),
+                name="ciye-icon-%d" % index,
+            )
+            t.daemon = True
+            t.start()
+        _icon_jobs = jobs
+        _icon_threads = True
+    except Exception as ex:
+        _icon_threads = False
+        _icon_trace("worker-start !! %r" % (ex,))
+    return _icon_threads
+
+
+def _icon_pump(now):
+    """Fetch at most one thumbnail per call, in menu order."""
+    global _icon_cursor, _icon_next_t, _icon_ok, _icon_miss, _icon_fail, _icon_done
+    global _icon_md5_waits, _icon_queue, _icon_retry, _icon_retry_rounds
+    global _icon_inflight, _icon_jobs
+    global _icon_last_diag
+    if _icon_done or now < _icon_next_t:
+        return
+    order = _icon_queue
+    if order is None:
+        order = getattr(_index_item_templates, "icon_order", None)
+    rows = getattr(_index_item_templates, "icon_rows", None)
+    if not order or not rows:
+        _icon_trace(
+            "waiting catalog order=%d rows=%d"
+            % (len(order or ()), len(rows or ()))
+        )
+        return
+    if _icon_cursor >= len(order):
+        if _icon_retry and _icon_retry_rounds < 2:
+            _icon_retry_rounds += 1
+            _icon_queue = list(_icon_retry)
+            _icon_retry = []
+            _icon_retry_set.clear()
+            _icon_cursor = 0
+            _icon_next_t = now + 1.0
+            _icon_trace(
+                "retry round=%d rows=%d" % (_icon_retry_rounds, len(_icon_queue))
+            )
+            return
+        _icon_done = True
+        _icon_trace(
+            "done ok=%d miss=%d fail=%d total=%d"
+            % (_icon_ok, _icon_miss, _icon_fail, len(order))
+        )
+        return
+    exact, lower = _icon_md5s()
+    if not exact:
+        # No name->md5 table yet. Hold the cursor instead of burning the whole
+        # queue against an empty map; the client env fills it within seconds.
+        _icon_next_t = now + 2.0
+        if _icon_md5_waits < 8:
+            _icon_md5_waits += 1
+            _icon_trace("no md5 table cursor=%d" % _icon_cursor)
+        return
+    _icon_next_t = now + 0.06
+    typ, item = order[_icon_cursor]
+    _icon_cursor += 1
+    if _icon_cursor == 1:
+        _icon_trace(
+            "start total=%d rows=%d md5=%d dir=%s"
+            % (len(order), len(rows), len(exact), ICON_DIR)
+        )
+    try:
+        os.makedirs(ICON_DIR, exist_ok=True)
+    except OSError:
+        pass
+    dst = os.path.join(ICON_DIR, "%d_%d.webp" % (typ, item))
+    # Hero rows get their 1752x1000 promo art queued before the thumbnail
+    # check: an install that already has every 128 px icon would otherwise
+    # never come down this far again. One attempt per row per session.
+    if typ == 1:
+        xl_dst = os.path.join(ICON_DIR, "%d_%d_xl.webp" % (typ, item))
+        try:
+            want_xl = os.path.getsize(xl_dst) <= 64
+        except OSError:
+            want_xl = True
+        # One resolution per row per session even when the file is already on
+        # disk, but the md5 table lookup itself is cheap: only the download
+        # is gated by _icon_xl_tried.
+        if want_xl and (typ, item) not in _icon_xl_tried:
+            _icon_xl_tried.add((typ, item))
+            cands = (getattr(_index_item_templates, "xl_names", None) or {}).get(
+                (typ, item)
+            ) or ()
+            xl_md5 = None
+            xl_name = None
+            for cand in cands:
+                xl_md5 = exact.get(cand) or lower.get(cand.lower())
+                if xl_md5:
+                    xl_name = cand
+                    break
+            if not xl_md5:
+                # Nothing legitimate to fetch: drop the placeholder so the
+                # renderer falls back to the 128 px icon instead of showing a
+                # zero-byte slot, and never leave a stale promo behind.
+                try:
+                    os.remove(xl_dst)
+                except OSError:
+                    pass
+            elif _icon_inflight < ICON_WORKERS * 4 and _icon_start_workers():
+                _icon_inflight += 1
+                _icon_jobs.put(
+                    (typ, item, ICON_URL_BASE + "/" + xl_md5, xl_dst, xl_name, True)
+                )
+    try:
+        if os.path.getsize(dst) > 64:
+            _icon_ok += 1
+            return
+    except OSError:
+        pass
+    icon_id = rows.get((typ, item)) or 0
+    names = _icon_names(icon_id)
+    if not names:
+        _icon_miss += 1
+        row_diag = _icon_last_diag
+        if _icon_table_dead(rows):
+            _icon_cursor -= 1
+            _icon_next_t = now + 2.0
+            if _icon_md5_waits < 8:
+                _icon_md5_waits += 1
+                _icon_trace(
+                    "table-not-ready cursor=%d diag=%s"
+                    % (_icon_cursor, row_diag)
+                )
+            return
+        _icon_last_diag = row_diag
+        _icon_park(typ, item)
+        if _icon_miss <= 6:
+            _icon_trace(
+                "miss-name t=%d item=%d icon=%r diag=%s"
+                % (typ, item, icon_id, _icon_last_diag)
+            )
+        return
+    name, md5 = None, None
+    for cand in names:
+        md5 = exact.get(cand) or lower.get(cand.lower())
+        if md5:
+            name = cand
+            break
+    if not md5:
+        _icon_miss += 1
+        _icon_park(typ, item)
+        if _icon_miss <= 6:
+            _icon_trace("miss-md5 t=%d item=%d names=%r" % (typ, item, names))
+        return
+    url = ICON_URL_BASE + "/" + md5
+    # Keep the queue shallow: the workers are the bottleneck, not the cursor.
+    if _icon_inflight >= ICON_WORKERS * 4:
+        _icon_cursor -= 1
+        _icon_next_t = now + 0.25
+        return
+    if _icon_start_workers():
+        _icon_inflight += 1
+        _icon_jobs.put((typ, item, url, dst, name))
+        return
+    # No threads in this interpreter: same work inline, slower but correct.
+    _icon_next_t = now + 0.35
+    try:
+        ok = _icon_store(url, dst)
+    except Exception as ex:
+        ok = False
+        if _icon_fail <= 6:
+            _icon_trace("fail-exc t=%d item=%d name=%r err=%r" % (typ, item, name, ex))
+    if ok:
+        _icon_ok += 1
+    else:
+        _icon_fail += 1
+        _icon_park(typ, item)
+        if _icon_fail <= 6:
+            _icon_trace("fail t=%d item=%d name=%r md5=%s" % (typ, item, name, md5))
+    if (_icon_ok + _icon_miss + _icon_fail) % 25 == 0:
+        _icon_trace(
+            "prog cursor=%d ok=%d miss=%d fail=%d"
+            % (_icon_cursor, _icon_ok, _icon_miss, _icon_fail)
+        )
 
 
 def _call_attr(obj, names):
@@ -3180,17 +3818,52 @@ def _mui_keys(vk):
     return None
 
 
-def _poll_input_keystate(vk):
-    vk = int(vk) & 0xFF
+_WIN_KEY_FNS = None
+_WIN_KEY_TRIED = 0.0
+
+
+def _win_key_fns():
+    """Resolve GetAsyncKeyState/GetKeyState once instead of once per frame.
+
+    The embedded interpreter's ctypes is a wrapper, not CPython's: touching
+    ctypes.windll raises here (the log fills with "win=err TypeError" on every
+    tracked tick). The old code did that on every poll, so the per-frame path
+    paid for two failed attribute chains and a caught exception each time.
+    """
+    global _WIN_KEY_FNS, _WIN_KEY_TRIED
+    if _WIN_KEY_FNS is not None:
+        return _WIN_KEY_FNS
+    now = time.time()
+    if now - _WIN_KEY_TRIED < 30.0:
+        return None
+    _WIN_KEY_TRIED = now
     try:
         import ctypes
 
-        if ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000:
-            return True
-        if ctypes.windll.user32.GetKeyState(vk) & 0x8000:
-            return True
+        try:
+            lib = ctypes.WinDLL("user32")
+        except Exception:
+            lib = ctypes.windll.user32
+        fns = (lib.GetAsyncKeyState, lib.GetKeyState)
+        if callable(fns[0]) and callable(fns[1]):
+            _WIN_KEY_FNS = fns
+            return fns
     except Exception:
         pass
+    return None
+
+
+def _poll_input_keystate(vk):
+    vk = int(vk) & 0xFF
+    fns = _win_key_fns()
+    if fns is not None:
+        try:
+            if fns[0](vk) & 0x8000:
+                return True
+            if fns[1](vk) & 0x8000:
+                return True
+        except Exception:
+            pass
     return bool(_mui_keys(vk))
 
 
@@ -3201,15 +3874,15 @@ def _key_diag(vk):
         parts.append("mui=%r" % (_mui_keys(vk),))
     except Exception as ex:
         parts.append("mui=err %r" % (ex,))
-    try:
-        import ctypes
-
-        parts.append(
-            "async=0x%04X" % (ctypes.windll.user32.GetAsyncKeyState(vk) & 0xFFFF)
-        )
-        parts.append("sync=0x%04X" % (ctypes.windll.user32.GetKeyState(vk) & 0xFFFF))
-    except Exception as ex:
-        parts.append("win=err %r" % (ex,))
+    fns = _win_key_fns()
+    if fns is None:
+        parts.append("win=none")
+    else:
+        try:
+            parts.append("async=0x%04X" % (fns[0](vk) & 0xFFFF))
+            parts.append("sync=0x%04X" % (fns[1](vk) & 0xFFFF))
+        except Exception as ex:
+            parts.append("win=err %r" % (ex,))
     return " ".join(parts)
 
 
@@ -5606,6 +6279,28 @@ def _bind_genv():
     return g
 
 
+_perf_worst = 0.0
+_perf_win_t = 0.0
+
+
+def _perf_sample(span):
+    """Worst engine tick of the last 10 s, one log line per window.
+
+    240 fps is a 4.2 ms budget per frame; a hook that spends more than half of
+    it is what turns into a visible drop, so the number is worth recording.
+    """
+    global _perf_worst, _perf_win_t
+    if span > _perf_worst:
+        _perf_worst = span
+    now = time.time()
+    if now - _perf_win_t < 10.0:
+        return
+    if _perf_worst >= 0.002:
+        _sys_log("perf tick worst=%.2fms" % (_perf_worst * 1000.0,))
+    _perf_win_t = now
+    _perf_worst = 0.0
+
+
 def _on_story_tick(dt):
     global _last_state, _fire_release_at, _last_catalog_check, _track_busy
     global _last_gather, _gather_cache, _last_hooks, _last_scrub, _diag_t
@@ -5650,6 +6345,12 @@ def _on_story_tick(dt):
             _fire_release_at = 0.0
         menu_open = _flag(cfg, F_MENU_OPEN)
         in_match = not bool(getattr(genv, "is_in_hall", True))
+        # Thumbnails are menu furniture: fetched only while the menu is up. The
+        # TLS downloads run in this interpreter's worker threads, and every one
+        # of them takes the GIL away from the engine tick — a 240 Hz frame budget
+        # is 4 ms, so a background crawl in the hall reads as a hard fps drop.
+        if not in_match and menu_open:
+            _icon_pump(now)
         _sync_ray_interceptor(cfg, in_match)
         _apply(cfg)
         if now - getattr(_sync_configured_appearance, "_t", 0.0) >= 1.0:
@@ -5739,6 +6440,7 @@ def _on_story_tick(dt):
             buf = _serialize_frame_data(cfg, cam, in_match, origin, lpos, items)
             if buf is not None:
                 _write(STATE_PATH, buf)
+        _perf_sample(time.time() - t0)
     except Exception:
         _sys_log(traceback.format_exc())
 
@@ -5754,6 +6456,14 @@ def start():
     if _booted:
         return True
     os.makedirs(IPC_DIR, exist_ok=True)
+    try:
+        os.makedirs(ICON_DIR, exist_ok=True)
+    except Exception:
+        pass
+    try:
+        _purge_stale_xl()
+    except Exception:
+        _sys_log(traceback.format_exc())
     _make_cfg_default()
     _save_template_cache()
     try:
