@@ -227,7 +227,12 @@ fn manual_map(pid: u32, dll_path: &Path) -> Result<(), MapError> {
     Ok(())
 }
 
-fn allocate(process: Handle, base: &mut *mut c_void, size: &mut usize, protect: u32) -> NtStatus {
+pub(crate) fn allocate(
+    process: Handle,
+    base: &mut *mut c_void,
+    size: &mut usize,
+    protect: u32,
+) -> NtStatus {
     // SAFETY: pointers refer to live locals owned by the caller.
     unsafe {
         (nt::table().allocate_virtual_memory)(
@@ -242,7 +247,7 @@ fn allocate(process: Handle, base: &mut *mut c_void, size: &mut usize, protect: 
 }
 
 /// Writes remote memory, flipping protection once if the first attempt is denied.
-fn write(process: Handle, destination: *mut c_void, bytes: &[u8]) -> bool {
+pub(crate) fn write(process: Handle, destination: *mut c_void, bytes: &[u8]) -> bool {
     let nt = nt::table();
     let mut written = 0usize;
 
@@ -320,7 +325,12 @@ fn write(process: Handle, destination: *mut c_void, bytes: &[u8]) -> bool {
     true
 }
 
-fn read<T>(process: Handle, source: *const c_void, destination: *mut T, size: usize) -> bool {
+pub(crate) fn read<T>(
+    process: Handle,
+    source: *const c_void,
+    destination: *mut T,
+    size: usize,
+) -> bool {
     let mut read_bytes = 0usize;
     // SAFETY: destination points to a local of at least `size` bytes.
     let status = unsafe {
@@ -347,7 +357,7 @@ fn read<T>(process: Handle, source: *const c_void, destination: *mut T, size: us
     status >= 0 && read_bytes == size
 }
 
-fn create_thread(
+pub(crate) fn create_thread(
     process: Handle,
     start: *mut c_void,
     argument: *mut c_void,

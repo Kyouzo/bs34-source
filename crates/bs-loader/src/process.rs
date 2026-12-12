@@ -35,6 +35,57 @@ pub fn find_by_name(name: &str) -> Option<u32> {
     }
 }
 
+/// A module loaded in the target, as the target's own loader sees it.
+#[derive(Clone, Debug)]
+pub struct ModuleInfo {
+    pub name: String,
+    pub base: usize,
+    pub size: usize,
+}
+
+/// Enumerates the target's module list. Empty when the snapshot fails, which
+/// is what a protected or exiting process looks like.
+pub fn modules(pid: u32) -> Vec<ModuleInfo> {
+    let mut found = Vec::new();
+    // SAFETY: snapshot handle is checked and released by OwnedHandle.
+    unsafe {
+        let snapshot = sys::CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+        let Some(snapshot) = OwnedHandle::new(snapshot) else {
+            return found;
+        };
+
+        let mut entry = ModuleEntry32W::new();
+        if sys::Module32FirstW(snapshot.raw(), &mut entry) == 0 {
+            return found;
+        }
+
+        loop {
+            found.push(ModuleInfo {
+                name: sys::from_wide(&entry.mod_name),
+                base: entry.mod_base_addr as usize,
+                size: entry.mod_base_size as usize,
+            });
+            if sys::Module32NextW(snapshot.raw(), &mut entry) == 0 {
+                return found;
+            }
+        }
+    }
+}
+
+/// Finds a module by file name, case-insensitively.
+pub fn find_module(pid: u32, module_name: &str) -> Option<ModuleInfo> {
+    modules(pid)
+        .into_iter()
+        .find(|module| module.name.eq_ignore_ascii_case(module_name))
+}
+
+/// The module whose image contains `address`.
+pub fn module_owner(pid: u32, address: usize) -> Option<ModuleInfo> {
+    modules(pid)
+        .into_iter()
+        .find(|module| address >= module.base && address < module.base.saturating_add(module.size))
+}
+
 /// True when a module is already listed in the target's module list.
 #[allow(dead_code)] // readiness check; the shipped flow injects without it
 pub fn is_module_loaded(pid: u32, module_name: &str) -> bool {
@@ -81,4 +132,37 @@ pub fn wait_for_module(pid: u32, module_name: &str, timeout_seconds: u32) -> boo
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The snapshot layout is only proven by reading a real module table: a
+    /// misordered `MODULEENTRY32W` still passes its `dw_size` check and returns
+    /// the PID as the image base.
+    #[test]
+    fn snapshot_reports_our_own_image() {
+        // SAFETY: a null name asks for this process's own executable module.
+        let expected = unsafe { sys::GetModuleHandleA(std::ptr::null()) } as usize;
+        assert!(expected != 0, "GetModuleHandleA(self) failed");
+
+        let found = modules(std::process::id())
+            .into_iter()
+            .find(|module| module.base == expected)
+            .expect("own image is not in the module snapshot");
+
+        assert!(found.name.to_ascii_lowercase().ends_with(".exe"));
+        assert!(
+            found.size > 0x1_0000,
+            "implausible image size {} for {}",
+            found.size,
+            found.name
+        );
+        assert_eq!(found.base % 0x1000, 0, "image base is not page aligned");
+
+        let owner = module_owner(std::process::id(), found.base + 0x1000)
+            .expect("image does not own its own code");
+        assert_eq!(owner.base, found.base);
+    }
 }

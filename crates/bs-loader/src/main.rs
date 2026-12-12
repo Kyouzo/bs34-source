@@ -6,6 +6,7 @@
 
 mod console;
 mod inject;
+mod patch;
 mod pe;
 mod process;
 mod sys;
@@ -33,6 +34,8 @@ struct Options {
     no_bridge: bool,
     no_spoofer: bool,
     loadlib: bool,
+    patch_checkers: bool,
+    ac_wvt: bool,
     help: bool,
     py_offsets: Option<bs_core::PyOffsets>,
 }
@@ -49,6 +52,8 @@ impl Default for Options {
             no_bridge: false,
             no_spoofer: false,
             loadlib: false,
+            patch_checkers: true,
+            ac_wvt: false,
             help: false,
             py_offsets: None,
         }
@@ -90,6 +95,8 @@ fn parse_args() -> Result<Options, String> {
             "--no-spoofer" => options.no_spoofer = true,
             "--loadlib" => options.loadlib = true,
             "--manual-map" => options.loadlib = false,
+            "--no-patch-ac" => options.patch_checkers = false,
+            "--ac-wvt" => options.ac_wvt = true,
             "--py-offsets" => {
                 let value = args.next().ok_or("--py-offsets needs ensure,release,run")?;
                 options.py_offsets = Some(parse_offsets(&value)?);
@@ -116,6 +123,8 @@ fn print_usage() {
     println!("  --no-spoofer      skip the HWID spoofer");
     println!("  --loadlib         inject the overlay with LoadLibraryW (fallback)");
     println!("  --manual-map      inject the overlay with the manual mapper (default)");
+    println!("  --no-patch-ac     leave the in-process integrity checkers untouched");
+    println!("  --ac-wvt          also stub the WinVerifyTrust import slot");
     println!("  --py-offsets <e,r,s>  pin Python RVAs (hex) instead of scanning signatures");
     println!("  -h, --help        show this help");
 }
@@ -285,7 +294,7 @@ fn main() -> ExitCode {
                     if let Err(error) = stage_bridge_ini(&dir, &options) {
                         console::warning(&format!("bridge.ini not written: {error}"));
                     }
-                    console::success(&format!("Payload ready"));
+                    console::success("Payload ready");
                     Some(dir)
                 }
                 Err(error) => {
@@ -370,6 +379,21 @@ fn main() -> ExitCode {
         console::warning("Could not enable debug privilege. Run as administrator.");
     }
 
+    // The module inventory the game uploads runs from inside the process, so it
+    // has to be neutralised before anything of ours is mapped.
+    if options.patch_checkers || options.ac_wvt {
+        let config = patch::Config {
+            checkers: options.patch_checkers,
+            winverifytrust: options.ac_wvt,
+        };
+        if let Err(error) = patch::apply(pid, &config) {
+            console::error(&format!("Integrity patch failed: {error}"));
+            console::error("Refusing to inject into a checking process.");
+            pause();
+            return ExitCode::FAILURE;
+        }
+    }
+
     // Spoofer goes in first and by manual map only: it has to be resident
     // before the SDK takes its first identity snapshot, and it must never show
     // up in the module list QSec uploads.
@@ -408,6 +432,17 @@ fn main() -> ExitCode {
             console::error(&format!("Overlay injection failed: {error}"));
             pause();
             return ExitCode::FAILURE;
+        }
+
+        // LoadLibraryW publishes the image in the PEB; the manual mapper never
+        // does. Only the registered case needs the unlink.
+        if options.loadlib {
+            match process::find_module(pid, OVERLAY_NAME) {
+                Some(module) => {
+                    inject::hide::hide(pid, module.base);
+                }
+                None => console::warning("Overlay is not in the module list — nothing to unlink."),
+            }
         }
     }
 

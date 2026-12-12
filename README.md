@@ -64,8 +64,9 @@ cargo fmt --all -- --check
   config/inventory I/O, UDP snapshot parsing, payload packing, byte-signature
   scanner.
 - `crates/bs-loader`: payload extraction, process discovery, NT API table,
-  manual mapper (`NtCreateThreadEx`) for the bridge and `LoadLibraryW` for the
-  overlay, plus the `--py-offsets` override.
+  integrity-checker neutraliser, PEB unlink for the LoadLibrary path, manual
+  mapper (`NtCreateThreadEx`) for the bridge and `LoadLibraryW` for the overlay,
+  plus the `--py-offsets` override.
 - `crates/bs-pyexec`: injected bridge DLL. Resolves the game's
   `PyGILState_Ensure`, `PyGILState_Release` and `PyRun_SimpleStringFlags` by
   signature scan, then polls `pyexec\cmd.py` inside the game's interpreter.
@@ -97,7 +98,11 @@ The loader writes `bridge.ini` next to the staged DLLs for that run; without
 the flag any stale override is deleted so the signature scan is used.
 
 Loader flags: `--pyexec <dll>`, `--overlay <dll>`, `--pid <pid>`, `--wait <s>`
-(0 waits forever), `--no-overlay`, `--no-bridge`, `--loadlib` (default),
-`--manual-map`, `--py-offsets e,r,s`, `-h`.
+(0 waits forever), `--no-overlay`, `--no-bridge`, `--loadlib`, `--manual-map`
+(default), `--no-patch-ac`, `--ac-wvt`, `--py-offsets e,r,s`, `-h`.
+
+The loader neutralises the executable's three in-process integrity checkers
+before injecting anything; see [integrity checks and the loader](docs/ac-integration.md)
+for the patch table and the re-derivation procedure after a game update.
 
 See [source distribution](docs/source-distribution.md) for the English-source and normalized-path conventions. The source package contains no Git history or compiled distribution.

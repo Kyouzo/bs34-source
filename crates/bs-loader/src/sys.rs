@@ -63,20 +63,36 @@ impl ProcessEntry32W {
     }
 }
 
+/// `MODULEENTRY32W`, field order and padding as the Win32 header declares it.
+///
+/// The order is load bearing: `Module32FirstW` rejects a wrong `dw_size` but
+/// happily fills a struct that is the right size with fields in the wrong
+/// places. A misordered struct reads `th32ProcessID` as the base address and
+/// reports a zero image size, which looks exactly like a game that moved its
+/// code. Offsets are asserted below.
 #[repr(C)]
 pub struct ModuleEntry32W {
-    pub dw_size: u32,
-    pub th32_module_id: u32,
-    pub mod_base_addr: *mut u8,
-    pub mod_base_size: u32,
-    pub h_module: Handle,
-    pub cnt_usage: u32,
-    pub th32_process_id: u32,
-    pub glblcnt_usage: u32,
-    pub proccnt_usage: u32,
-    pub mod_name: [u16; 256],
-    pub sz_exe_path: [u16; MAX_PATH],
+    pub dw_size: u32,                 // 0x00
+    pub th32_module_id: u32,          // 0x04
+    pub th32_process_id: u32,         // 0x08
+    pub glblcnt_usage: u32,           // 0x0C
+    pub proccnt_usage: u32,           // 0x10
+    pub mod_base_addr: *mut u8,       // 0x18
+    pub mod_base_size: u32,           // 0x20
+    pub h_module: Handle,             // 0x28
+    pub mod_name: [u16; 256],         // 0x30
+    pub sz_exe_path: [u16; MAX_PATH], // 0x230
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(ModuleEntry32W, th32_process_id) == 0x08);
+    assert!(std::mem::offset_of!(ModuleEntry32W, mod_base_addr) == 0x18);
+    assert!(std::mem::offset_of!(ModuleEntry32W, mod_base_size) == 0x20);
+    assert!(std::mem::offset_of!(ModuleEntry32W, h_module) == 0x28);
+    assert!(std::mem::offset_of!(ModuleEntry32W, mod_name) == 0x30);
+    assert!(std::mem::offset_of!(ModuleEntry32W, sz_exe_path) == 0x230);
+    assert!(std::mem::size_of::<ModuleEntry32W>() == 0x438);
+};
 
 impl ModuleEntry32W {
     pub fn new() -> Self {
