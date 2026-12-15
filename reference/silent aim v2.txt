@@ -1,0 +1,130 @@
+def _sa_get_v3():
+    try:
+        from gclient.gameplay.logic_base.entities.cdrone import DRONE_CAMERA_OFFSET
+        return type(DRONE_CAMERA_OFFSET)
+    except: pass
+    try:
+        import cc
+        return cc.Vec3
+    except: pass
+    return None
+
+_sa_V3 = _sa_get_v3()
+
+_sa_cache = {'target': None, 'time': 0, 'origin': None}
+_sa_shot_count = [0]
+
+def _sa_find_target():
+    now = time.time()
+    if now - _sa_cache['time'] < 0.03:
+        return _sa_cache.get('target'), _sa_cache.get('origin')
+    
+    _sa_cache['time'] = now
+    _sa_cache['target'] = None
+    _sa_cache['origin'] = None
+    
+    try:
+        sp = getattr(Space, '_instance', None)
+        if not sp: return None, None
+        local = getattr(sp, 'owner', None)
+        if not local: return None, None
+        
+        cam = getattr(sp, 'camera', None)
+        ec = getattr(cam, 'engine_camera', None) if cam else None
+        if not ec: return None, None
+        
+        cam_world_pos = None
+        try:
+            cn = getattr(ec, 'node', ec)
+            if hasattr(cn, 'getWorldPosition'):
+                cam_world_pos = cn.getWorldPosition()
+            elif hasattr(cn, 'getPosition3D'):
+                cam_world_pos = cn.getPosition3D()
+            elif hasattr(cn, 'WorldPosition'):
+                cam_world_pos = cn.WorldPosition
+        except: pass
+        
+        if not cam_world_pos or not hasattr(cam_world_pos, 'x'):
+            pl = getattr(cam, 'placer', None) if cam else None
+            if pl:
+                p2 = getattr(pl, 'placer', None)
+                bp = getattr(p2, 'BasePosition', None) if p2 else getattr(pl, 'BasePosition', None)
+                if bp and hasattr(bp, 'x'):
+                    V3 = _sa_V3 or type(bp)
+                    cam_world_pos = V3(bp.x, bp.y + 1.6, bp.z)
+        
+        if not cam_world_pos or not hasattr(cam_world_pos, 'x'):
+            return None, None
+        
+        _sa_cache['origin'] = cam_world_pos
+        
+        fov = float(getattr(CheatConfig, 'silent_aim_fov', 200.0))
+        fov_sq = fov * fov
+        cx = getattr(CheatConfig, 'center_x', 960)
+        cy = getattr(CheatConfig, 'center_y', 540)
+        
+        best_pos = None
+        best_dist = fov_sq
+        
+        for eid, ent in sp.entities.items():
+            try:
+                if not is_enemy(ent, local, sp): continue
+                if getattr(ent, 'hp', 0) <= 0: continue
+                if CombatAvatar and not isinstance(ent, CombatAvatar): continue
+                
+                mdl = getattr(ent, 'model', None)
+                if not mdl: continue
+                
+                bone = get_bone_pos(mdl, "biped Head") or get_bone_pos(mdl, "biped Spine1")
+                if not bone: continue
+                
+                sx, sy, sz = w2s(ec, bone)
+                if sx is None or sy is None or sz is None or sz < 0.1: continue
+                
+                dx_s = sx - cx
+                dy_s = sy - cy
+                ds = dx_s * dx_s + dy_s * dy_s
+                if ds < best_dist:
+                    best_dist = ds
+                    best_pos = bone
+            except:
+                continue
+        
+        _sa_cache['target'] = best_pos
+        return best_pos, cam_world_pos
+    except:
+        return None, None
+
+def _sa_hook_fn(p, name):
+    try:
+        cls = find_class(p)
+        if not cls or not hasattr(cls, name): return False
+        orig = getattr(cls, name)
+        
+        def wrapper(self, *args, **kwargs):
+            try:
+                if name == "GetShootDir" and getattr(CheatConfig, 'silent_aim', False):
+                    target, origin = _sa_find_target()
+                    if target and origin and hasattr(target, 'x') and hasattr(origin, 'x'):
+                        dx = target.x - origin.x
+                        dy = target.y - origin.y
+                        dz = target.z - origin.z
+                        mag = math.sqrt(dx*dx + dy*dy + dz*dz)
+                        if mag > 0.01:
+                            V3 = _sa_V3 or type(origin)
+                            new_dir = V3(dx/mag, dy/mag, dz/mag)
+                            _sa_shot_count[0] += 1
+                            return new_dir
+                return orig(self, *args, **kwargs)
+            except:
+                return orig(self, *args, **kwargs)
+        
+        setattr(cls, name, wrapper)
+        return True
+    except: return False
+
+def _sa_init():
+    _sa_hook_fn("gclient.gameplay.logic_base.spell.spell_core.gun_spell.SpellWorker", "GetShootDir")
+    _sa_hook_fn("gclient.gameplay.logic_base.spell.spell_core.gun_spell.SpellWorker", "GetShootStartPos")
+
+_sa_init()

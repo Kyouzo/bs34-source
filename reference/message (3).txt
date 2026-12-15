@@ -1,0 +1,279 @@
+// =============================================================================
+// WNDPROC HOOK 
+// =============================================================================
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+
+// Throttle for resize updates
+static DWORD g_LastResizeUpdate = 0;
+
+LRESULT CALLBACK hkWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    JUNK_BLOCK(103);
+
+    if (uMsg == WM_KEYDOWN && wParam == VK_INSERT) {
+        g_bShowMenu = !g_bShowMenu;
+        keybd_event(VK_OEM_3, 0x29, 0, 0);
+        keybd_event(VK_OEM_3, 0x29, KEYEVENTF_KEYUP, 0);
+        return 0;
+    }
+
+    if (bBindingKey1 || bBindingKey2) {
+        int* targetKey = bBindingKey1 ? &iAimKey1 : &iAimKey2;
+        bool* binding = bBindingKey1 ? &bBindingKey1 : &bBindingKey2;
+
+        if (uMsg == WM_KEYDOWN && wParam != VK_ESCAPE && wParam != VK_INSERT) {
+            *targetKey = (int)wParam;
+            *binding = false;
+            return 0;
+        }
+        if (uMsg == WM_LBUTTONDOWN) {
+            *targetKey = VK_LBUTTON;
+            *binding = false;
+            return 0;
+        }
+        if (uMsg == WM_RBUTTONDOWN) {
+            *targetKey = VK_RBUTTON;
+            *binding = false;
+            return 0;
+        }
+        if (uMsg == WM_MBUTTONDOWN) {
+            *targetKey = VK_MBUTTON;
+            *binding = false;
+            return 0;
+        }
+        if (uMsg == WM_XBUTTONDOWN) {
+            *targetKey = (GET_XBUTTON_WPARAM(wParam) == 1) ? VK_XBUTTON1 : VK_XBUTTON2;
+            *binding = false;
+            return 0;
+        }
+        if (uMsg == WM_KEYDOWN && wParam == VK_ESCAPE) {
+            *binding = false;
+            return 0;
+        }
+    }
+
+    // MULTI-MONITOR FIX: Track focus state
+    if (uMsg == WM_ACTIVATE) {
+        g_bWindowFocused = (LOWORD(wParam) != WA_INACTIVE);
+    }
+
+    // ORIGINAL SAFE RESIZE: Deferred processing
+    if (uMsg == WM_SIZE) {
+        RECT r;
+        GetClientRect(hWnd, &r);
+        int w = r.right - r.left;
+        int h = r.bottom - r.top;
+
+        if (w > 0 && h > 0 && (w != g_ScreenWidth || h != g_ScreenHeight)) {
+            g_PendingWidth = w;
+            g_PendingHeight = h;
+            g_bScreenSizeChanged = true;
+        }
+    }
+
+    if (g_bShowMenu && g_bInit) {
+        if (ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam))
+            return true;
+    }
+
+    return CallWindowProc(oWndProc, hWnd, uMsg, wParam, lParam);
+}
+
+// =============================================================================
+// RESIZE BUFFERS HOOK
+// =============================================================================
+HRESULT __stdcall hkResizeBuffers(IDXGISwapChain * pSwapChain, UINT BufferCount,
+    UINT Width, UINT Height, DXGI_FORMAT NewFormat, UINT Flags)
+{
+    SafeReleaseRTV();
+    if (g_bInit) ImGui_ImplDX11_InvalidateDeviceObjects();
+
+    HRESULT hr = oResizeBuffers(pSwapChain, BufferCount, Width, Height, NewFormat, Flags);
+
+    if (SUCCEEDED(hr) && g_bInit) {
+        EnsureRTV(pSwapChain);
+        ImGui_ImplDX11_CreateDeviceObjects();
+    }
+
+    return hr;
+}
+
+// =============================================================================
+// PRESENT HOOK
+// =============================================================================
+HRESULT __stdcall hkPresent(IDXGISwapChain * pSwapChain, UINT SyncInterval, UINT Flags) {
+    if (!g_bRunning) return oPresent(pSwapChain, SyncInterval, Flags);
+
+    // First-time initialization
+    if (!g_bInit) {
+        if (SUCCEEDED(pSwapChain->GetDevice(__uuidof(ID3D11Device), (void**)&g_pd3dDevice))) {
+            g_pd3dDevice->GetImmediateContext(&g_pd3dContext);
+
+            DXGI_SWAP_CHAIN_DESC sd;
+            pSwapChain->GetDesc(&sd);
+            g_hWindow = sd.OutputWindow;
+
+            ImGui::CreateContext();
+            ApplyStyle();
+            ImGui_ImplWin32_Init(g_hWindow);
+            ImGui_ImplDX11_Init(g_pd3dDevice, g_pd3dContext);
+
+            oWndProc = (WNDPROC)SetWindowLongPtr(g_hWindow, GWLP_WNDPROC, (LONG_PTR)hkWndProc);
+
+            RECT r;
+            GetClientRect(g_hWindow, &r);
+            g_ScreenWidth = r.right - r.left;
+            g_ScreenHeight = r.bottom - r.top;
+
+            EnsureRTV(pSwapChain);
+            UpdateScreenSize(g_ScreenWidth, g_ScreenHeight);
+
+            LoadConfig();
+            SyncConfigToPython();
+
+            g_bInit = true;
+        }
+        return oPresent(pSwapChain, SyncInterval, Flags);
+    }
+
+    g_FrameCount++;
+
+    // MULTI-MONITOR FIX: Check focus BEFORE rendering
+    HWND hForeground = GetForegroundWindow();
+    bool isFocused = (hForeground == g_hWindow);
+
+    if (!isFocused) {
+        g_bWindowFocused = false;
+        g_FocusLostFrameCount++;
+
+        // Don't release RTV - just skip rendering
+        // This prevents the deadlock freeze
+        return oPresent(pSwapChain, SyncInterval, Flags);
+    }
+
+    // Focus regained
+    if (g_bWindowFocused == false) {
+        g_bWindowFocused = true;
+        g_FocusLostFrameCount = 0;
+    }
+
+    // ORIGINAL SAFE RESIZE: Deferred screen-size sync with throttling
+    if (g_bScreenSizeChanged) {
+        g_ScreenWidth = g_PendingWidth;
+        g_ScreenHeight = g_PendingHeight;
+
+        // ANTI-BAN: Throttle Python updates to max once per second
+        DWORD now = GetTickCount();
+        if (now - g_LastResizeUpdate > 1000) {
+            UpdateScreenSize(g_ScreenWidth, g_ScreenHeight);
+            g_LastResizeUpdate = now;
+        }
+
+        g_bScreenSizeChanged = false;
+        // Continue rendering - don't skip frame
+    }
+
+    // Aimbot key tracking (throttled)
+    if (g_bPythonReady && bAimbot && (g_FrameCount % 2 == 0)) {
+        bool key1 = (GetAsyncKeyState(iAimKey1) & 0x8000) != 0;
+        bool key2 = (iAimKey2 != 0) && (GetAsyncKeyState(iAimKey2) & 0x8000) != 0;
+        bool held = key1 || key2;
+        if (held != g_LastAimHeld) {
+            UpdatePy(_("CheatConfig.is_aiming = %s"), held ? "True" : "False");
+            g_LastAimHeld = held;
+        }
+    }
+
+    // Check if we need to render
+    bool wantOverlay = (bAimbot && bDrawFov) || bSilentAim;
+    if (!g_bShowMenu && !wantOverlay)
+        return oPresent(pSwapChain, SyncInterval, Flags);
+
+    UpdateCachedColors();
+
+    EnsureRTV(pSwapChain);
+    if (!g_pMainRTV)
+        return oPresent(pSwapChain, SyncInterval, Flags);
+
+    // Save game's render targets
+    ID3D11RenderTargetView* pOldRTV = nullptr;
+    ID3D11DepthStencilView* pOldDSV = nullptr;
+    g_pd3dContext->OMGetRenderTargets(1, &pOldRTV, &pOldDSV);
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+
+    if (wantOverlay) {
+        if (bAimbot && bDrawFov) {
+            ImGui::GetBackgroundDrawList()->AddCircle(
+                ImVec2(g_ScreenWidth * 0.5f, g_ScreenHeight * 0.5f),
+                fFov, g_ColFov, 32, 1.5f);
+        }
+        if (bSilentAim) {
+            ImGui::GetBackgroundDrawList()->AddCircle(
+                ImVec2(g_ScreenWidth * 0.5f, g_ScreenHeight * 0.5f),
+                fSilentAimFov, IM_COL32(255, 0, 0, 128), 64, 2.0f);
+        }
+        if (bDiscoveryMode) {
+            ImGui::GetBackgroundDrawList()->AddText(ImVec2(20, 20), IM_COL32(255, 165, 0, 255), "drddsee2");
+        }
+    }
+
+    ImGui::GetIO().MouseDrawCursor = g_bShowMenu;
+    RenderMenu();
+    ImGui::Render();
+
+    g_pd3dContext->OMSetRenderTargets(1, &g_pMainRTV, nullptr);
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+
+    // Restore game's render targets
+    if (pOldRTV || pOldDSV) {
+        g_pd3dContext->OMSetRenderTargets(1, &pOldRTV, pOldDSV);
+    }
+    if (pOldRTV) pOldRTV->Release();
+    if (pOldDSV) pOldDSV->Release();
+
+    return oPresent(pSwapChain, SyncInterval, Flags);
+}
+
+// =============================================================================
+// HOOK DX11
+// =============================================================================
+bool HookDX() {
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
+    DXGI_SWAP_CHAIN_DESC sd{};
+    sd.BufferCount = 1;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = GetForegroundWindow();
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+    ID3D11Device* dev = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    IDXGISwapChain* swp = nullptr;
+
+    if (FAILED(D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0,
+        &fl, 1, D3D11_SDK_VERSION, &sd, &swp, &dev, NULL, &ctx)))
+        return false;
+
+    void** vt = *reinterpret_cast<void***>(swp);
+    void* presentTarget = vt[8];
+    void* resizeTarget = vt[13];
+
+    swp->Release();
+    dev->Release();
+    ctx->Release();
+
+    if (MH_CreateHook(presentTarget, &hkPresent, (void**)&oPresent) != MH_OK)
+        return false;
+    if (MH_EnableHook(presentTarget) != MH_OK)
+        return false;
+    if (MH_CreateHook(resizeTarget, &hkResizeBuffers, (void**)&oResizeBuffers) != MH_OK)
+        return false;
+    if (MH_EnableHook(resizeTarget) != MH_OK)
+        return false;
+
+    return true;
+}

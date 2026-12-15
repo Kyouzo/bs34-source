@@ -1,0 +1,72 @@
+```================================================================================
+LOGICA DE FOV CHANGER & OFFSETS (EXTRAIDO DE GLOBALL)
+================================================================================
+
+1. OFFSETS NATIVOS (C++)
+--------------------------------------------------------------------------------
+Namespace: Offsets::Camera
+Offset FOV: 0x38  (Exemplo: *(float*)(camera_ptr + 0x38) = custom_fov)
+ImageBase Ref: 0x7FF685F90000
+
+2. LOGICA PYTHON - VARREDURA AGRESSIVA (GC)
+--------------------------------------------------------------------------------
+Essa logica percorre todos os objetos na memoria do Python e forca o FOV
+em qualquer instancia que pareca uma Camera.
+
+```python
+import gc
+import GlobalData
+
+def force_fov(w_fov, v_fov):
+    # 1. Forca no GlobalData (Configuracao do Engine)
+    if w_fov > 10:
+        if hasattr(GlobalData, "scene_view_fov"): 
+            GlobalData.scene_view_fov = w_fov
+        if hasattr(GlobalData, "scene_view_fov_show"): 
+            GlobalData.scene_view_fov_show = w_fov
+
+    # 2. Varredura de Objetos Ativos
+    for obj in gc.get_objects():
+        if "Camera" in str(type(obj)):
+            try:
+                if hasattr(obj, "SetFov"):
+                    obj.SetFov(w_fov)
+                if hasattr(obj, "SetAffiliatedFov"):
+                    obj.SetAffiliatedFov(v_fov) # FOV da arma (ViewModel)
+            except:
+                pass
+```
+
+3. LOGICA PYTHON - HOOKS DE CLASSE (PERSISTENCIA)
+--------------------------------------------------------------------------------
+Essa logica impede que o jogo resete o FOV ao mirar ou correr, interceptando
+a funcao original de SetFov.
+
+```python
+from gclient.framework.entities.camera import Camera
+
+# Hook para FOV do Mundo
+if not hasattr(Camera, '_hk_set_fov'):
+    Camera._hk_set_fov = Camera.SetFov
+    def hked_set_fov(self, fov, *a, **kw):
+        custom_fov = 110.0 # Valor desejado
+        return self._hk_set_fov(custom_fov, *a, **kw)
+    Camera.SetFov = hked_set_fov
+
+# Hook para FOV da Arma (ViewModel)
+if not hasattr(Camera, '_hk_set_aff_fov'):
+    Camera._hk_set_aff_fov = Camera.SetAffiliatedFov
+    def hked_set_aff_fov(self, fov, *a, **kw):
+        custom_v_fov = 90.0 # Valor desejado
+        return self._hk_set_aff_fov(custom_v_fov, *a, **kw)
+    Camera.SetAffiliatedFov = hked_set_aff_fov
+```
+
+4. RESUMO DOS ATRIBUTOS RELEVANTES
+--------------------------------------------------------------------------------
+- scene_view_fov: FOV principal do cenário.
+- scene_view_fov_show: FOV usado em cutscenes/lobby.
+- SetFov(float): Metodo da engine para setar FOV.
+- SetAffiliatedFov(float): Metodo para setar o FOV da "ViewModel" (arma na mao).
+================================================================================
+```

@@ -1,0 +1,307 @@
+// =============================================================================
+// SCRIPT_MELEE - CRITICAL MEMORY LEAK FIX
+// =============================================================================
+auto SCRIPT_MELEE = _(R"PYTHON(
+import functools
+import weakref
+
+_MELEE_TPS_FIELDS = (
+    'anim_data_id','anim_speed_data_id',
+    'move_action_type','tps_move_action_type',
+    'tps_graph','hand_graph',
+    'equip_movement_speed','little_helper',
+    'default_attach','default_attach_tps',
+    'hand_tach_point','spell_id','mod_id',
+)
+
+_melee_live = []
+
+if not hasattr(CheatConfig,'active_melee_skins'):
+    CheatConfig.active_melee_skins = {}
+if not hasattr(CheatConfig,'melee_skin_enabled'):
+    CheatConfig.melee_skin_enabled = False
+
+_gstd = None
+_ed   = None
+
+def _mload():
+    global _gstd,_ed
+    if not _gstd:
+        try:
+            import gclient.data.gun_skin_template_data as g
+            _gstd = g
+        except: 
+            pass
+    if not _ed:
+        try:
+            import gclient.data.equip_data as e
+            _ed = e
+        except: 
+            pass
+
+_mload()
+
+def _td(o):
+    d={}
+    try:
+        for k in o.keys(): 
+            d[k]=o[k]
+        return d
+    except: 
+        pass
+    try:
+        for k,v in o.items(): 
+            d[k]=v
+        return d
+    except: 
+        pass
+    return d
+
+def _merge(orig,skin,icons):
+    m=dict(skin)
+    for f in _MELEE_TPS_FIELDS:
+        if f in orig: 
+            m[f]=orig[f]
+    for k,v in icons.items(): 
+        m[k]=v
+    return m
+
+_SNAP='_msc_snap'
+
+def _snap(case):
+    if hasattr(case,_SNAP): 
+        return
+    s={'icons':{},'ep':{},'wid':getattr(case,'weapon_id',None)}
+    try:
+        ep=case.equip_proto
+        s['ep']=_td(ep)
+        for k in ('kill_tip_icon','icon_id','small_icon_id','big_icon_id'):
+            try: 
+                s['icons'][k]=ep[k]
+            except: 
+                pass
+    except: 
+        pass
+    setattr(case,_SNAP,s)
+
+def _apply(case,gid):
+    _mload()
+    if not _gstd: 
+        return False
+    t=_gstd.data.get(gid) if gid else None
+    if not gid or not t:
+        if hasattr(case,_SNAP):
+            s=getattr(case,_SNAP)
+            for p in ('equip_proto','body_equip_proto'):
+                case.__dict__.pop(p,None)
+            if s['ep']:
+                case.__dict__['equip_proto']=s['ep']
+                case.__dict__['body_equip_proto']=s['ep']
+            case.guise_id=0
+            try: 
+                case.has_guise_dlc=False
+            except: 
+                case.__dict__['has_guise_dlc']=False
+            mid=s['ep'].get('model_id')
+            if mid and getattr(case,'model',None):
+                try: 
+                    case.model.ChangePartModel(mid,case.OnWeaponModelLoad)
+                except: 
+                    pass
+            try: 
+                delattr(case,_SNAP)
+            except: 
+                pass
+        return True
+    rep=t.get('replace_equip_id')
+    mdl=t.get('gun_skin_part_model_list')
+    mw=t.get('melee_weapon_id')
+    nep=_ed.data.get(rep) if (rep and _ed) else None
+    _snap(case)
+    s=getattr(case,_SNAP)
+    for p in ('guise_template_data','dual_guise_template_data',
+              'show_guise_hit_effect','show_guise_bullet_trace',
+              'skin_hit_object_effect_dict','ammunition_hit_object_effect_dict',
+              'dual_skin_hit_object_effect_dict','dual_ammunition_hit_object_effect_dict',
+              'equip_proto','body_equip_proto','spell_id','vice_spell_id'):
+        case.__dict__.pop(p,None)
+    case.guise_id=gid
+    try: 
+        case.has_guise_dlc=True
+    except: 
+        case.__dict__['has_guise_dlc']=True
+    if nep and s['ep']:
+        m=_merge(s['ep'],_td(nep),s['icons'])
+        case.__dict__['equip_proto']=m
+        case.__dict__['body_equip_proto']=m
+    elif nep:
+        ne=_td(nep)
+        for k,v in s['icons'].items(): 
+            ne[k]=v
+        case.__dict__['equip_proto']=ne
+        case.__dict__['body_equip_proto']=ne
+    if s['wid']:
+        try: 
+            case.weapon_id=s['wid']
+        except: 
+            pass
+    if rep:
+        try: 
+            case.body_weapon_id=rep
+        except: 
+            pass
+    if mw:
+        try: 
+            case.melee_weapon_id=mw
+        except: 
+            case.__dict__['melee_weapon_id']=mw
+    try:
+        gt=case.guise_template_data
+        if gt and s['icons']:
+            g2=_td(gt)
+            if 'kill_tip_icon' in s['icons']:
+                g2['kill_tip_icon_replace']=s['icons']['kill_tip_icon']
+            if 'icon_id' in s['icons']:
+                g2['icon_outline_replace']=s['icons']['icon_id']
+            case.__dict__['guise_template_data']=g2
+            case.__dict__['dual_guise_template_data']=g2
+    except: 
+        pass
+    mid=mdl[0] if mdl else None
+    if not mid:
+        try: 
+            mid=case.equip_proto.get('model_id')
+        except: 
+            pass
+    if mid and getattr(case,'model',None):
+        try: 
+            case.model.ChangePartModel(mid,case.OnWeaponModelLoad)
+        except: 
+            pass
+    for fn in ('RefreshGuiseEffect','RefreshGuiseSkinAnimPoseForWeapon',
+               'RefreshGuiseSkinAnimPoseForHand','RefreshGuiseOverlayIdlePose',
+               'RefreshModelSkin','CheckShowGunDlcExistsShaderEffect'):
+        try: 
+            getattr(case,fn)()
+        except: 
+            pass
+    return True
+
+def _is_player(case):
+    try:
+        ow=getattr(case,'owner',None)
+        return ow and 'Player' in type(ow).__name__
+    except: 
+        return False
+
+def _want(case):
+    if not CheatConfig.active_melee_skins: 
+        return None
+    wid=getattr(case,'weapon_id',None)
+    ts=CheatConfig.active_melee_skins.get(wid)
+    if ts is None:
+        ts=CheatConfig.active_melee_skins.get(0)
+    return ts
+
+def _register(case):
+    global _melee_live
+    try:
+        if not _is_player(case): 
+            return
+        _melee_live = [c for c in _melee_live if c and not getattr(c, '_is_destroyed', False)]
+        if case not in _melee_live:
+            if len(_melee_live) >= 2:
+                _melee_live.pop(0)
+            _melee_live.append(case)
+    except: 
+        pass
+
+def _apply_all():
+    global _melee_live
+    alive=[]
+    for case in _melee_live:
+        try:
+            if getattr(case,'_is_destroyed',False): 
+                continue
+            if not _is_player(case): 
+                continue
+            alive.append(case)
+            if not CheatConfig.melee_skin_enabled: 
+                continue
+            ts=_want(case)
+            if ts is None: 
+                continue
+            if getattr(case,'guise_id',None)==ts: 
+                continue
+            try: 
+                _apply(case,ts)
+            except: 
+                pass
+        except: 
+            pass
+    _melee_live.clear()
+    _melee_live.extend(alive)
+
+globals()['_apply_melee_to_live_cases']=_apply_all
+globals()['_apply_melee_skin']=_apply
+globals()['_melee_live']=_melee_live
+
+def _hook_class(cls):
+    if not getattr(cls,'_msc_cwg',False):
+        _oc=cls.ChangeWeaponGuise
+        def _hcwg(self,gid,gii=None,_o=_oc):
+            _register(self)
+            if _is_player(self) and CheatConfig.melee_skin_enabled:
+                ts=_want(self)
+                if ts is not None:
+                    try: 
+                        _apply(self,ts)
+                    except: 
+                        pass
+                    return
+            return _o(self,gid,gii)
+        cls.ChangeWeaponGuise=_hcwg
+        cls._msc_cwg=True
+
+    if not getattr(cls,'_msc_iw',False):
+        _oi=cls.InitWeapon
+        def _hiw(self,*a,_o=_oi,**k):
+            r=_o(self,*a,**k)
+            _register(self)
+            if _is_player(self) and CheatConfig.melee_skin_enabled:
+                ts=_want(self)
+                if ts is not None:
+                    try: 
+                        _apply(self,ts)
+                    except: 
+                        pass
+            return r
+        cls.InitWeapon=_hiw
+        cls._msc_iw=True
+
+    if not getattr(cls,'_msc_dlc',False):
+        _od=cls.RefreshHasGuiseDlcId
+        def _hdlc(self,*a,_o=_od,**k):
+            _o(self,*a,**k)
+            if _is_player(self) and CheatConfig.melee_skin_enabled:
+                ts=_want(self)
+                if ts:
+                    try: 
+                        self.has_guise_dlc=True
+                    except: 
+                        self.__dict__['has_guise_dlc']=True
+        cls.RefreshHasGuiseDlcId=_hdlc
+        cls._msc_dlc=True
+
+try:
+    from gclient.gameplay.logic_base.equips.melee_case import MeleeCase
+    _hook_class(MeleeCase)
+except: 
+    pass
+
+try:
+    from gclient.gameplay.logic_base.equips.dual_melee_case import DualMeleeCase
+    _hook_class(DualMeleeCase)
+except: 
+    pass
+)PYTHON");

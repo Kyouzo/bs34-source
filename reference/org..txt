@@ -1,0 +1,6 @@
+
+1. Manual mapped anti-cheat (it's called libacksdk.dll) - takes screenshot, manual map detection, thread detection, etc.
+2. QSec - contains honeypot that literally does not get sent to the server. Client side anti-cheat but has a heartbeat.
+3. Python anti-cheat - streamed from the server upon login and contains their main detection for present hook, speed hack, etc.
+4. Lua anti-cheat - streamed from the server (conditional and obfuscated)
+5. Server-side anti-cheat - Server verifies position, bullet pos(prevent magic bullet), mainly all info that can be checked with the server
