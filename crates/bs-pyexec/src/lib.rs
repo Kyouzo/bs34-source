@@ -191,9 +191,13 @@ const SIG_GIL_ENSURE: &str =
 const SIG_GIL_RELEASE: &str = "48 89 5C 24 ? 57 48 83 EC ? 8B F9 48 8D 0D ? ? ? ? E8";
 const SIG_RUN_SIMPLE: &str = "48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC ? 48 8B F1 48 8B DA 48 8D 0D";
 /// `PyInterpreterState_Get` shares the same TLS prologue and only differs
-/// afterwards, so the pattern ends in `C3` on purpose.
+/// afterwards, so the pattern ends in `C3` on purpose. The `08 01` immediate
+/// is the `_Py_tss_tstate` TLS offset; it moved from `0x110` to `0x108` on the
+/// 2026-12-10 build, which also exposes two byte-identical copies of this
+/// accessor (`0x2ADC3F0` for the interpreter state path, `0x2ADD0E0` for the
+/// hot path); either returns the same tstate pointer.
 const SIG_TSTATE_GET: &str =
-    "8B 0D ? ? ? ? 65 48 8B 04 25 58 00 00 00 BA 10 01 00 00 48 8B 04 C8 48 8B 04 02 C3";
+    "8B 0D ? ? ? ? 65 48 8B 04 25 58 00 00 00 BA 08 01 00 00 48 8B 04 C8 48 8B 04 02 C3";
 const SIG_ADD_MODULE_REF: &str =
     "40 53 48 83 EC 20 E8 ? ? ? ? 48 8B D8 48 85 C0 75 06 48 83 C4 20 5B C3 48 89 7C 24 30 E8";
 const SIG_MODULE_GET_DICT: &str =
@@ -553,15 +557,18 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     }
     let pinned = overrides.unwrap_or_else(bs_core::PyOffsets::blank);
 
+    // `tstate_get` and `err_print` are resolved for the log and for any
+    // future caller, but the bridge never invokes them: they are optional and
+    // a missing signature is logged and skipped instead of aborting.
     let mut resolved = pinned;
-    for (name, slot, pattern) in [
-        ("gil_ensure", 0usize, SIG_GIL_ENSURE),
-        ("gil_release", 1, SIG_GIL_RELEASE),
-        ("run_simple", 2, SIG_RUN_SIMPLE),
-        ("tstate_get", 4, SIG_TSTATE_GET),
-        ("add_module_ref", 5, SIG_ADD_MODULE_REF),
-        ("module_get_dict", 6, SIG_MODULE_GET_DICT),
-        ("err_print", 7, SIG_ERR_PRINT),
+    for (name, slot, pattern, required) in [
+        ("gil_ensure", 0usize, SIG_GIL_ENSURE, true),
+        ("gil_release", 1, SIG_GIL_RELEASE, true),
+        ("run_simple", 2, SIG_RUN_SIMPLE, true),
+        ("tstate_get", 4, SIG_TSTATE_GET, false),
+        ("add_module_ref", 5, SIG_ADD_MODULE_REF, true),
+        ("module_get_dict", 6, SIG_MODULE_GET_DICT, true),
+        ("err_print", 7, SIG_ERR_PRINT, false),
     ] {
         let current = match slot {
             0 => resolved.gil_ensure,
@@ -577,11 +584,15 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         }
         let hit = scan_signature(game, name, pattern, &root);
         let Some(hit) = hit else {
-            append_log(
-                &root,
-                &format!("{name}: signature missing, cannot resolve; bridge aborted"),
-            );
-            return 0;
+            if required {
+                append_log(
+                    &root,
+                    &format!("{name}: signature missing, cannot resolve; bridge aborted"),
+                );
+                return 0;
+            }
+            append_log(&root, &format!("{name}: optional signature missing, skipped"));
+            continue;
         };
         match slot {
             0 => resolved.gil_ensure = hit,
@@ -619,8 +630,9 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         ),
     );
 
-    // Final guard: every entry point must land inside an executable section.
-    // A stale RVA fails here instead of jumping into unmapped memory.
+    // Final guard: every required entry point must land inside an executable
+    // section. A stale RVA fails here instead of jumping into unmapped memory.
+    // Optional entries left at 0 are skipped rather than failed.
     let sections = unsafe { executable_sections(game) }.unwrap_or_default();
     let executable = |rva: usize| {
         sections
@@ -628,15 +640,19 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .any(|section| rva >= section.rva && rva < section.rva + section.size)
     };
     let mut valid = true;
-    for (name, rva) in [
-        ("gil_ensure", resolved.gil_ensure),
-        ("gil_release", resolved.gil_release),
-        ("run_simple", resolved.run_simple),
-        ("tstate_get", resolved.tstate_get),
-        ("add_module_ref", resolved.add_module_ref),
-        ("module_get_dict", resolved.module_get_dict),
-        ("err_print", resolved.err_print),
+    for (name, rva, required) in [
+        ("gil_ensure", resolved.gil_ensure, true),
+        ("gil_release", resolved.gil_release, true),
+        ("run_simple", resolved.run_simple, true),
+        ("tstate_get", resolved.tstate_get, false),
+        ("add_module_ref", resolved.add_module_ref, true),
+        ("module_get_dict", resolved.module_get_dict, true),
+        ("err_print", resolved.err_print, false),
     ] {
+        if rva == 0 && !required {
+            append_log(&root, &format!("{name} unresolved (optional), skipped"));
+            continue;
+        }
         if executable(rva) {
             append_log(&root, &format!("{name} rva=0x{rva:X} executable"));
         } else {

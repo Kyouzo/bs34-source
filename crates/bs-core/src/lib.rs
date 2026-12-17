@@ -1042,18 +1042,19 @@ impl PyOffsets {
 
 impl Default for PyOffsets {
     fn default() -> Self {
-        // Last verified against build 34 (2026-12-07), CPython 3.14.0: each
-        // signature matched exactly once in `.text`. These are documentation
-        // and the `--py-offsets` fallback; the bridge scans first.
+        // Last verified against the 2026-12-10 build, CPython 3.14.0: each
+        // signature matched in `.text` (tstate_get hits two identical TLS
+        // accessors; the first is used). These are documentation and the
+        // `--py-offsets` fallback; the bridge scans first.
         Self {
-            gil_ensure: 0x2AE_8450,
-            gil_release: 0x2AE_8520,
-            run_simple: 0x2AA_A120,
-            run_string: 0x2AA_BFE0,
-            tstate_get: 0x2AE_9370,
-            add_module_ref: 0x2AC_6030,
-            module_get_dict: 0x2AA_0A90,
-            err_print: 0x2AA_BCF0,
+            gil_ensure: 0x2AD_C1C0,
+            gil_release: 0x2AD_C290,
+            run_simple: 0x2A9_DEE0,
+            run_string: 0x2A9_FDA0,
+            tstate_get: 0x2AD_D0E0,
+            add_module_ref: 0x2AB_9DA0,
+            module_get_dict: 0x2A9_4850,
+            err_print: 0x2A9_FAB0,
             current_frame: Self::DEFAULT_CURRENT_FRAME,
             frame_globals: Self::DEFAULT_FRAME_GLOBALS,
         }

@@ -2315,8 +2315,13 @@ static void CreateRTV()
     }
 
     ID3D11Texture2D *back = nullptr;
-    if (FAILED(g_swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&back)) || !back)
+    HRESULT hr = g_swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&back);
+    if (FAILED(hr) || !back)
+    {
+        bsui::UiDiag("rtv.getbuffer", "overlay: CreateRTV GetBuffer failed hr=%08lx",
+            static_cast<unsigned long>(hr));
         return;
+    }
     D3D11_TEXTURE2D_DESC td{};
     back->GetDesc(&td);
     if (td.Width > 0 && td.Height > 0)
@@ -2325,8 +2330,15 @@ static void CreateRTV()
         g_height = td.Height;
     }
 
-    g_device->CreateRenderTargetView(back, nullptr, &g_rtv);
+    hr = g_device->CreateRenderTargetView(back, nullptr, &g_rtv);
     back->Release();
+    if (FAILED(hr) || !g_rtv)
+    {
+        bsui::UiDiag("rtv.create", "overlay: CreateRenderTargetView failed hr=%08lx",
+            static_cast<unsigned long>(hr));
+        return;
+    }
+    bsui::UiDiag("rtv.ok", "overlay: rtv created %ux%u", g_width, g_height);
 }
 
 static bool BindSwapchain(IDXGISwapChain *sc)
@@ -2726,7 +2738,11 @@ static void RenderFrame(IDXGISwapChain *sc)
     if (!g_rtv)
         CreateRTV();
     if (!g_rtv)
+    {
+        bsui::UiDiag("rtv.missing", "overlay: RenderFrame skipping, no RTV (swapchain=%p device=%p)",
+            g_swapchain, g_device);
         return;
+    }
     if (g_display_dirty)
     {
         g_display_dirty = false;

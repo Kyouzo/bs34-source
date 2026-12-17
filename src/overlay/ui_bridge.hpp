@@ -855,6 +855,47 @@ inline void PumpInput(float dt)
 // opens that texture on the game device and draws it with a premultiplied
 // fullscreen triangle after ImGui, which is where the old D2D layer sat.
 // ---------------------------------------------------------------------------
+// Rate-limited diagnostic: one line per failure site per second, with the
+// number of repeats collapsed. No local statics (threadSafeInit- build).
+struct UiDiagSlot {
+    const char *key;
+    ULONGLONG last;
+    unsigned suppressed;
+};
+static UiDiagSlot g_uiDiagSlots[16] = {};
+
+inline void UiDiag(const char *key, const char *fmt, ...)
+{
+    ULONGLONG now = GetTickCount64();
+    int slot = -1;
+    int oldest = 0;
+    for (int i = 0; i < 16; ++i)
+    {
+        if (g_uiDiagSlots[i].key == key) { slot = i; break; }
+        if (g_uiDiagSlots[i].last < g_uiDiagSlots[oldest].last) oldest = i;
+    }
+    if (slot < 0) slot = oldest;
+    UiDiagSlot &s = g_uiDiagSlots[slot];
+    if (s.key == key && now - s.last < 1000)
+    {
+        s.suppressed++;
+        return;
+    }
+    const unsigned suppressed = (s.key == key) ? s.suppressed : 0;
+    s.key = key;
+    s.last = now;
+    s.suppressed = 0;
+    char msg[256];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+    if (suppressed)
+        Log("%s (x%u more)", msg, suppressed + 1);
+    else
+        Log("%s", msg);
+}
+
 inline bool EnsureCompositePipeline(Bridge &b)
 {
     if (b.quadPs)
@@ -890,9 +931,16 @@ inline bool EnsureCompositePipeline(Bridge &b)
     hr = D3DCompile(kSrc, sizeof(kSrc) - 1, "bsui_composite", nullptr, nullptr,
                     "PSMain", "ps_4_0", 0, 0, &psBlob, &err);
     if (err) { err->Release(); err = nullptr; }
-    if (SUCCEEDED(hr) && vsBlob && psBlob)
-        hr = g_device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(),
-                                          nullptr, &b.quadVs);
+    if (FAILED(hr) || !psBlob)
+    {
+        if (vsBlob) vsBlob->Release();
+        if (psBlob) psBlob->Release();
+        b.quadFailed = true;
+        Log("bsui: composite PS compile failed hr=%08lx", static_cast<unsigned long>(hr));
+        return false;
+    }
+    hr = g_device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(),
+                                      nullptr, &b.quadVs);
     if (SUCCEEDED(hr))
         hr = g_device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(),
                                          nullptr, &b.quadPs);
@@ -913,6 +961,7 @@ inline bool EnsureCompositePipeline(Bridge &b)
     if (FAILED(hr))
     {
         b.quadFailed = true;
+        Log("bsui: composite sampler failed hr=%08lx", static_cast<unsigned long>(hr));
         return false;
     }
 
@@ -930,6 +979,7 @@ inline bool EnsureCompositePipeline(Bridge &b)
     if (FAILED(hr))
     {
         b.quadFailed = true;
+        Log("bsui: composite blend failed hr=%08lx", static_cast<unsigned long>(hr));
         return false;
     }
 
@@ -941,6 +991,7 @@ inline bool EnsureCompositePipeline(Bridge &b)
     if (FAILED(hr))
     {
         b.quadFailed = true;
+        Log("bsui: composite rasterizer failed hr=%08lx", static_cast<unsigned long>(hr));
         return false;
     }
     return true;
@@ -955,24 +1006,35 @@ inline bool EnsureSurface(Bridge &b, UINT w, UINT h)
 
     b.ReleaseSurface();
     if (!b.rnd.createSharedTarget(w, h))
+    {
+        UiDiag("surface.shared", "bsui: createSharedTarget %ux%u failed", w, h);
         return false;
+    }
     if (!b.rnd.sharedHnd)
+    {
+        UiDiag("surface.hnd", "bsui: shared target has no shared handle");
         return false;
+    }
 
-    if (FAILED(g_device->OpenSharedResource(b.rnd.sharedHnd, __uuidof(ID3D11Texture2D),
-                                            reinterpret_cast<void **>(&b.gameTex))) || !b.gameTex)
+    HRESULT hr = g_device->OpenSharedResource(b.rnd.sharedHnd, __uuidof(ID3D11Texture2D),
+                                              reinterpret_cast<void **>(&b.gameTex));
+    if (FAILED(hr) || !b.gameTex)
     {
-        Log("bsui: OpenSharedResource failed");
+        Log("bsui: OpenSharedResource failed hr=%08lx", static_cast<unsigned long>(hr));
         b.ReleaseSurface();
         return false;
     }
-    if (FAILED(g_device->CreateShaderResourceView(b.gameTex, nullptr, &b.srv)) || !b.srv)
+    hr = g_device->CreateShaderResourceView(b.gameTex, nullptr, &b.srv);
+    if (FAILED(hr) || !b.srv)
     {
+        Log("bsui: CreateShaderResourceView(shared) failed hr=%08lx", static_cast<unsigned long>(hr));
         b.ReleaseSurface();
         return false;
     }
-    if (FAILED(b.gameTex->QueryInterface(IID_PPV_ARGS(&b.gameMutex))) || !b.gameMutex)
+    hr = b.gameTex->QueryInterface(IID_PPV_ARGS(&b.gameMutex));
+    if (FAILED(hr) || !b.gameMutex)
     {
+        Log("bsui: QI shared mutex (host) failed hr=%08lx", static_cast<unsigned long>(hr));
         b.ReleaseSurface();
         return false;
     }
@@ -996,13 +1058,21 @@ inline bool EnsureCapture(Bridge &b, IDXGISwapChain *sc)
     if (!sc || !g_device)
         return false;
     ID3D11Texture2D *back = nullptr;
-    if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back))) || !back)
+    HRESULT hr = sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back));
+    if (FAILED(hr) || !back)
+    {
+        UiDiag("capture.getbuffer", "bsui: capture GetBuffer(0) failed hr=%08lx",
+            static_cast<unsigned long>(hr));
         return false;
+    }
     D3D11_TEXTURE2D_DESC bd{};
     back->GetDesc(&bd);
     back->Release();
     if (bd.Width == 0 || bd.Height == 0)
+    {
+        UiDiag("capture.zero", "bsui: capture backbuffer is %ux%u", bd.Width, bd.Height);
         return false;
+    }
 
     if (b.gameCaptureTex && b.gameCaptureMutex &&
         b.capW == bd.Width && b.capH == bd.Height && b.capFmt == bd.Format)
@@ -1015,21 +1085,26 @@ inline bool EnsureCapture(Bridge &b, IDXGISwapChain *sc)
             bd.Width, bd.Height);
         return false;
     }
-    if (FAILED(g_device->OpenSharedResource(b.rnd.captureHnd, __uuidof(ID3D11Texture2D),
-                                            reinterpret_cast<void **>(&b.gameCaptureTex))) || !b.gameCaptureTex)
+    hr = g_device->OpenSharedResource(b.rnd.captureHnd, __uuidof(ID3D11Texture2D),
+                                      reinterpret_cast<void **>(&b.gameCaptureTex));
+    if (FAILED(hr) || !b.gameCaptureTex)
     {
-        Log("bsui: OpenSharedResource(capture) failed");
+        Log("bsui: OpenSharedResource(capture) failed hr=%08lx", static_cast<unsigned long>(hr));
         b.ReleaseCaptureGame();
         return false;
     }
-    if (FAILED(b.gameCaptureTex->QueryInterface(IID_PPV_ARGS(&b.gameCaptureMutex))) || !b.gameCaptureMutex)
+    hr = b.gameCaptureTex->QueryInterface(IID_PPV_ARGS(&b.gameCaptureMutex));
+    if (FAILED(hr) || !b.gameCaptureMutex)
     {
+        Log("bsui: QI capture mutex (host) failed hr=%08lx", static_cast<unsigned long>(hr));
         b.ReleaseCaptureGame();
         return false;
     }
     b.capW = bd.Width;
     b.capH = bd.Height;
     b.capFmt = bd.Format;
+    Log("bsui: capture mirror ready fmt=%u %ux%u", static_cast<unsigned>(bd.Format),
+        bd.Width, bd.Height);
     return true;
 }
 
@@ -1038,11 +1113,16 @@ inline void CaptureBackbuffer(Bridge &b, IDXGISwapChain *sc, bool doCopy)
     if (!b.gameCaptureTex || !b.gameCaptureMutex || !g_context)
         return;
     ID3D11Texture2D *back = nullptr;
-    if (doCopy &&
-        (!sc || FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back))) || !back))
-        return;
-    if (SUCCEEDED(b.gameCaptureMutex->AcquireSync(0, 16)))
+    if (doCopy && (!sc || FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&back))) || !back))
     {
+        if (back) { back->Release(); back = nullptr; }
+        UiDiag("capture.back", "bsui: capture backbuffer unavailable");
+        return;
+    }
+    HRESULT hr = b.gameCaptureMutex->AcquireSync(0, 16);
+    if (keyedAcquireHeld(hr))
+    {
+        if (hr == WAIT_ABANDONED) UiDiag("capture.abandoned", "bsui: capture host mutex abandoned, recovered");
         if (doCopy && back)
         {
             g_context->CopyResource(b.gameCaptureTex, back);
@@ -1050,7 +1130,16 @@ inline void CaptureBackbuffer(Bridge &b, IDXGISwapChain *sc, bool doCopy)
         }
         // The key handoff runs even on a skipped copy: the consumer still
         // samples the previous frame's content through the same mutex.
-        b.gameCaptureMutex->ReleaseSync(1);
+        HRESULT rhr = b.gameCaptureMutex->ReleaseSync(1);
+        if (FAILED(rhr))
+            UiDiag("capture.rel1", "bsui: capture host ReleaseSync(1) hr=%08lx",
+                static_cast<unsigned long>(rhr));
+    }
+    else
+    {
+        // Timeout: leave the key with the UI thread; it takes 1 next frame.
+        UiDiag("capture.acq0", "bsui: capture host AcquireSync(0) hr=%08lx",
+            static_cast<unsigned long>(hr));
     }
     if (back)
         back->Release();
@@ -1059,9 +1148,20 @@ inline void CaptureBackbuffer(Bridge &b, IDXGISwapChain *sc, bool doCopy)
 inline void DrawComposite(Bridge &b)
 {
     if (!b.srv || !b.gameMutex || !b.quadPs || !g_rtv || !g_width || !g_height)
+    {
+        UiDiag("comp.guard", "bsui: DrawComposite skipped srv=%d mutex=%d ps=%d rtv=%d %ux%u",
+            b.srv ? 1 : 0, b.gameMutex ? 1 : 0, b.quadPs ? 1 : 0, g_rtv ? 1 : 0,
+            g_width, g_height);
         return;
-    if (FAILED(b.gameMutex->AcquireSync(1, 32)))
+    }
+    HRESULT hr = b.gameMutex->AcquireSync(1, 32);
+    if (!keyedAcquireHeld(hr))
+    {
+        UiDiag("comp.acq1", "bsui: composite AcquireSync(1) hr=%08lx",
+            static_cast<unsigned long>(hr));
         return;
+    }
+    if (hr == WAIT_ABANDONED) UiDiag("comp.abandoned", "bsui: composite mutex abandoned, recovered");
 
     g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
     D3D11_VIEWPORT vp{0.f, 0.f, static_cast<float>(g_width), static_cast<float>(g_height), 0.f, 1.f};
@@ -1078,7 +1178,10 @@ inline void DrawComposite(Bridge &b)
 
     ID3D11ShaderResourceView *none = nullptr;
     g_context->PSSetShaderResources(0, 1, &none);
-    b.gameMutex->ReleaseSync(0);
+    hr = b.gameMutex->ReleaseSync(0);
+    if (FAILED(hr))
+        UiDiag("comp.rel0", "bsui: composite ReleaseSync(0) hr=%08lx",
+            static_cast<unsigned long>(hr));
 }
 
 // ---------------------------------------------------------------------------
@@ -1605,8 +1708,22 @@ static int g_diagScale = 0;
 // Back-buffer mirror pacing: a blurred backdrop one frame old is invisible
 // behind the glass, so the copy runs on even ticks only.
 static unsigned g_glass_tick = 0;
+static int g_recreateCount = 0;
+static bool g_firstFrameLogged = false;
 
-inline void UiDiagLogLine(const char *line) { Log("%s", line); }
+static char g_uiLogRing[32][192];
+static int g_uiLogNext = 0;
+inline void UiDiagLogLine(const char *line)
+{
+    // Renderer diagnostics fire every frame while a failure persists; log a
+    // line only when it differs from any of the last 32 seen.
+    for (int i = 0; i < 32; ++i)
+        if (g_uiLogRing[i][0] && strcmp(g_uiLogRing[i], line) == 0)
+            return;
+    strncpy_s(g_uiLogRing[g_uiLogNext], sizeof(g_uiLogRing[g_uiLogNext]), line, _TRUNCATE);
+    g_uiLogNext = (g_uiLogNext + 1) & 31;
+    Log("%s", line);
+}
 
 inline void EnsureInit()
 {
@@ -1813,13 +1930,38 @@ inline void Render(IDXGISwapChain *sc, float dt)
 
     if (hr == D2DERR_RECREATE_TARGET)
     {
-        b.ReleaseSurface();
+        g_recreateCount++;
+        Log("bsui: D2DERR_RECREATE_TARGET n=%d, rebuilding UI device", g_recreateCount);
         DrainRequests();
         st.requests.clear();
+        b.ReleaseSurface();
+        b.ReleaseCaptureGame();
+        b.rnd.shutdown();
+        if (!b.rnd.initDevice())
+        {
+            Log("bsui: UI device recreate failed; dropping bridge");
+            Shutdown();
+        }
+        g_diagW = g_diagH = 0;
+        g_diagScale = 0;
+        return;
+    }
+    if (FAILED(hr))
+    {
+        UiDiag("endmain.fail", "bsui: endMain failed hr=%08lx, skipping composite",
+            static_cast<unsigned long>(hr));
+        DrainRequests();
+        UiSyncToCfg();
         return;
     }
 
     DrawComposite(b);
+
+    if (!g_firstFrameLogged)
+    {
+        g_firstFrameLogged = true;
+        Log("bsui: first frame drawn %ux%u", g_client_w, g_client_h);
+    }
 
     DrainRequests();
     UiSyncToCfg();

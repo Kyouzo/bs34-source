@@ -44,6 +44,11 @@ inline void DiagStage(const char *stage, HRESULT hr)
     DiagLog(buf);
 }
 
+// IDXGIKeyedMutex::AcquireSync reports WAIT_TIMEOUT (0x102) and
+// WAIT_ABANDONED (0x80) as positive values, so SUCCEEDED() treats a timeout
+// as ownership. Only these two codes mean the key actually changed hands.
+inline bool keyedAcquireHeld(HRESULT hr) { return hr == S_OK || hr == WAIT_ABANDONED; }
+
 inline void DiagNote(const char *fmt, ...)
 {
     if (!DiagLog) return;
@@ -167,12 +172,26 @@ public:
         HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels, 4,
             D3D11_SDK_VERSION, &d3dDevice, nullptr, &d3dCtx);
         if (FAILED(hr)) {
+            DiagStage("D3D11CreateDevice(HARDWARE)", hr);
             hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, 4,
                 D3D11_SDK_VERSION, &d3dDevice, nullptr, &d3dCtx);
+            if (SUCCEEDED(hr))
+                DiagNote("bsui: D3D11 device is WARP (software)");
         }
         if (FAILED(hr) || !d3dDevice || !d3dCtx) {
             DiagStage("D3D11CreateDevice(BGRA)", hr);
             return false;
+        }
+
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        if (SUCCEEDED(d3dDevice->QueryInterface(IID_PPV_ARGS(&dxgi))) &&
+            SUCCEEDED(dxgi->GetAdapter(&adapter))) {
+            DXGI_ADAPTER_DESC ad{};
+            if (SUCCEEDED(adapter->GetDesc(&ad)))
+                DiagNote("bsui: D2D device adapter vendor=%04x device=%04x vram=%lluMB",
+                    static_cast<unsigned>(ad.VendorId), static_cast<unsigned>(ad.DeviceId),
+                    static_cast<unsigned long long>(ad.DedicatedVideoMemory >> 20));
         }
 
         return initFromExisting(d3dDevice.Get(), d3dCtx.Get());
@@ -216,19 +235,22 @@ private:
         // Pin it to 96 so one DIP is one pixel and the layout lands as drawn.
         dc->SetDpi(96.f, 96.f);
 
-        dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush);
+        hr = dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush);
+        if (FAILED(hr) || !brush) { DiagStage("D2D CreateSolidColorBrush", hr); return false; }
         dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
-        dwriteFactory->CreateCustomRenderingParams(
+        hr = dwriteFactory->CreateCustomRenderingParams(
             1.8f, 0.15f, 0.0f,
             DWRITE_PIXEL_GEOMETRY_FLAT,
             DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
             &textParams);
-        if (textParams) dc->SetTextRenderingParams(textParams.Get());
+        if (FAILED(hr) || !textParams) { DiagStage("DWrite CreateCustomRenderingParams", hr); return false; }
+        dc->SetTextRenderingParams(textParams.Get());
 
         // Create real Direct2D 1.1 Gaussian Blur Effect for live frosted glass!
-        dc->CreateEffect(CLSID_D2D1GaussianBlur, &blurEffect);
+        hr = dc->CreateEffect(CLSID_D2D1GaussianBlur, &blurEffect);
+        if (FAILED(hr) || !blurEffect) { DiagStage("D2D CreateEffect(GaussianBlur)", hr); return false; }
 
         // Pick modern smooth sans-serif font (Segoe UI Variable Text on Win11, fallback Segoe UI)
         const wchar_t* fam = L"Segoe UI";
@@ -241,12 +263,15 @@ private:
         }
 
         auto mk = [&](Font f, float sz, DWRITE_FONT_WEIGHT w) {
-            dwriteFactory->CreateTextFormat(fam, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            HRESULT fhr = dwriteFactory->CreateTextFormat(fam, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                 sz, L"en-us", &fonts[(int)f]);
-            if (fonts[(int)f]) {
-                fonts[(int)f]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-                fonts[(int)f]->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            if (FAILED(fhr) || !fonts[(int)f]) {
+                DiagNote("bsui: CreateTextFormat font=%d failed hr=%08lx",
+                    static_cast<int>(f), static_cast<unsigned long>(fhr));
+                return;
             }
+            fonts[(int)f]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            fonts[(int)f]->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         };
         mk(Font::Sub12,     11.6f, DWRITE_FONT_WEIGHT_NORMAL);
         mk(Font::Body14,    14.2f, DWRITE_FONT_WEIGHT_NORMAL);
@@ -256,9 +281,11 @@ private:
         mk(Font::Avatar14,  13.6f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
 
         // Monospace for the script editor: exact caret math needs a fixed advance.
-        dwriteFactory->CreateTextFormat(L"Consolas", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+        HRESULT mhr = dwriteFactory->CreateTextFormat(L"Consolas", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"en-us", &fonts[(int)Font::Mono13]);
-        if (fonts[(int)Font::Mono13]) {
+        if (FAILED(mhr) || !fonts[(int)Font::Mono13]) {
+            DiagNote("bsui: CreateTextFormat Mono13 failed hr=%08lx", static_cast<unsigned long>(mhr));
+        } else {
             fonts[(int)Font::Mono13]->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             fonts[(int)Font::Mono13]->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
@@ -274,7 +301,14 @@ public:
             D2D1_BITMAP_OPTIONS_TARGET,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
             96.f, 96.f);
-        return SUCCEEDED(dc->CreateBitmap(D2D1::SizeU(surfaceW, surfaceH), nullptr, 0, bp, &bgBmp));
+        if (!dc) return false;
+        HRESULT hr = dc->CreateBitmap(D2D1::SizeU(surfaceW, surfaceH), nullptr, 0, bp, &bgBmp);
+        if (FAILED(hr) || !bgBmp) {
+            DiagNote("bsui: CreateBitmap(backdrop) %ux%u failed hr=%08lx", surfaceW, surfaceH,
+                static_cast<unsigned long>(hr));
+            return false;
+        }
+        return true;
     }
 
     bool createSwapChainForHwnd(HWND hwnd, UINT w, UINT h) {
@@ -339,28 +373,54 @@ public:
         td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
         HRESULT hr = d3dDevice->CreateTexture2D(&td, nullptr, &offscreenTex);
         if (FAILED(hr) || !offscreenTex) {
-            DiagStage("CreateTexture2D(shared)", hr);
+            DiagNote("bsui: CreateTexture2D(shared %ux%u) failed hr=%08lx", td.Width, td.Height,
+                static_cast<unsigned long>(hr));
+            releaseSharedTarget();
             return false;
         }
-        if (FAILED(offscreenTex.As(&sharedMutex)) || !sharedMutex)
+        hr = offscreenTex.As(&sharedMutex);
+        if (FAILED(hr) || !sharedMutex) {
+            DiagNote("bsui: QI shared keyed mutex failed hr=%08lx", static_cast<unsigned long>(hr));
+            releaseSharedTarget();
             return false;
+        }
         ComPtr<IDXGIResource> res;
-        if (FAILED(offscreenTex.As(&res)) || FAILED(res->GetSharedHandle(&sharedHnd)) || !sharedHnd)
-        {
-            sharedHnd = nullptr;
+        hr = offscreenTex.As(&res);
+        if (FAILED(hr) || !res) {
+            DiagNote("bsui: QI DXGIResource(shared) failed hr=%08lx", static_cast<unsigned long>(hr));
+            releaseSharedTarget();
+            return false;
+        }
+        hr = res->GetSharedHandle(&sharedHnd);
+        if (FAILED(hr) || !sharedHnd) {
+            DiagNote("bsui: GetSharedHandle(shared) failed hr=%08lx", static_cast<unsigned long>(hr));
+            releaseSharedTarget();
             return false;
         }
 
         ComPtr<IDXGISurface> surf;
-        if (FAILED(offscreenTex.As(&surf)))
+        hr = offscreenTex.As(&surf);
+        if (FAILED(hr) || !surf) {
+            DiagNote("bsui: QI IDXGISurface(shared) failed hr=%08lx", static_cast<unsigned long>(hr));
+            releaseSharedTarget();
             return false;
+        }
         D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
             D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
             96.f, 96.f);
-        if (FAILED(dc->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &targetBmp)))
+        hr = dc->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &targetBmp);
+        if (FAILED(hr) || !targetBmp) {
+            DiagNote("bsui: CreateBitmapFromDxgiSurface(target) failed hr=%08lx",
+                static_cast<unsigned long>(hr));
+            releaseSharedTarget();
             return false;
-        return createBackdropBitmap(td.Width, td.Height);
+        }
+        if (!createBackdropBitmap(td.Width, td.Height)) {
+            releaseSharedTarget();
+            return false;
+        }
+        return true;
     }
 
     void releaseSharedTarget() {
@@ -374,11 +434,21 @@ public:
     }
 
     // Waits are bounded: a missed frame beats a Present-thread deadlock.
-    bool acquireShared() { return sharedMutex && SUCCEEDED(sharedMutex->AcquireSync(0, 16)); }
+    bool acquireShared() {
+        if (!sharedMutex) return false;
+        HRESULT hr = sharedMutex->AcquireSync(0, 16);
+        if (!keyedAcquireHeld(hr)) {
+            DiagNote("bsui: shared AcquireSync(0) hr=%08lx", static_cast<unsigned long>(hr));
+            return false;
+        }
+        if (hr == WAIT_ABANDONED) DiagNote("bsui: shared mutex abandoned, recovered");
+        return true;
+    }
     void releaseShared() {
         if (!sharedMutex) return;
         if (d3dCtx) d3dCtx->Flush();
-        sharedMutex->ReleaseSync(1);
+        HRESULT hr = sharedMutex->ReleaseSync(1);
+        if (FAILED(hr)) DiagNote("bsui: shared ReleaseSync(1) hr=%08lx", static_cast<unsigned long>(hr));
     }
 
     // Shared mirror of the game's back buffer, created here and sampled by D2D.
@@ -397,18 +467,38 @@ public:
         td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
         HRESULT hr = d3dDevice->CreateTexture2D(&td, nullptr, &captureTex);
         if (FAILED(hr) || !captureTex) {
-            DiagStage("CreateTexture2D(capture)", hr);
+            DiagNote("bsui: CreateTexture2D(capture fmt=%u %ux%u) failed hr=%08lx",
+                static_cast<unsigned>(fmt), td.Width, td.Height, static_cast<unsigned long>(hr));
+            releaseCaptureSource();
             return false;
         }
-        if (FAILED(captureTex.As(&captureMutex)) || !captureMutex)
+        hr = captureTex.As(&captureMutex);
+        if (FAILED(hr) || !captureMutex) {
+            DiagNote("bsui: QI capture keyed mutex failed hr=%08lx", static_cast<unsigned long>(hr));
+            releaseCaptureSource();
             return false;
+        }
         ComPtr<IDXGIResource> res;
-        if (FAILED(captureTex.As(&res)) || FAILED(res->GetSharedHandle(&captureHnd)))
+        hr = captureTex.As(&res);
+        if (FAILED(hr) || !res) {
+            DiagNote("bsui: QI DXGIResource(capture) failed hr=%08lx", static_cast<unsigned long>(hr));
+            releaseCaptureSource();
             return false;
+        }
+        hr = res->GetSharedHandle(&captureHnd);
+        if (FAILED(hr) || !captureHnd) {
+            DiagNote("bsui: GetSharedHandle(capture) failed hr=%08lx", static_cast<unsigned long>(hr));
+            releaseCaptureSource();
+            return false;
+        }
 
         ComPtr<IDXGISurface> surf;
-        if (FAILED(captureTex.As(&surf)))
+        hr = captureTex.As(&surf);
+        if (FAILED(hr) || !surf) {
+            DiagNote("bsui: QI IDXGISurface(capture) failed hr=%08lx", static_cast<unsigned long>(hr));
+            releaseCaptureSource();
             return false;
+        }
         // Source-only bitmap: no CANNOT_DRAW flag, no render target bind needed.
         // IGNORE keeps the swap chain's alpha from darkening the blur; the
         // premultiplied mode is the measured fallback.
@@ -442,14 +532,23 @@ public:
 
     bool captureHeld = false;
     bool acquireCapture() {
-        captureHeld = captureMutex && SUCCEEDED(captureMutex->AcquireSync(1, 16));
-        return captureHeld;
+        if (!captureMutex) return false;
+        HRESULT hr = captureMutex->AcquireSync(1, 16);
+        if (!keyedAcquireHeld(hr)) {
+            DiagNote("bsui: capture AcquireSync(1) hr=%08lx", static_cast<unsigned long>(hr));
+            captureHeld = false;
+            return false;
+        }
+        if (hr == WAIT_ABANDONED) DiagNote("bsui: capture mutex abandoned, recovered");
+        captureHeld = true;
+        return true;
     }
     void releaseCapture() {
         if (!captureMutex || !captureHeld) return;
         captureHeld = false;
         if (d3dCtx) d3dCtx->Flush();
-        captureMutex->ReleaseSync(0);
+        HRESULT hr = captureMutex->ReleaseSync(0);
+        if (FAILED(hr)) DiagNote("bsui: capture ReleaseSync(0) hr=%08lx", static_cast<unsigned long>(hr));
     }
 
     void releaseTargets() {
@@ -461,6 +560,10 @@ public:
     void shutdown() {
         releaseTargets();
         blurEffect.Reset();
+        assetBmp.Reset();
+        assetSrc = nullptr;
+        iconCache.clear();
+        iconCacheLarge.clear();
         brush.Reset();
         for (auto &slot : linGrads)
             slot.brush.Reset();
@@ -494,6 +597,7 @@ public:
     // Begin main frame on the private shared target. It is a transparent layer,
     // not the game's back buffer, so it starts cleared every frame.
     void beginMain(float uiScale) {
+        clipDepth = 0;
         dc->SetTarget(targetBmp.Get());
         dc->BeginDraw();
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -502,8 +606,19 @@ public:
     }
 
     HRESULT endMain() {
+        int popped = 0;
+        while (clipDepth > 0) {
+            dc->PopAxisAlignedClip();
+            clipDepth--;
+            popped++;
+        }
+        if (popped > 0)
+            DiagNote("bsui: endMain popped %d leaked clip(s)", popped);
         dc->SetTransform(D2D1::Matrix3x2F::Identity());
-        return dc->EndDraw();
+        HRESULT hr = dc->EndDraw();
+        if (FAILED(hr))
+            DiagNote("bsui: endMain EndDraw hr=%08lx", static_cast<unsigned long>(hr));
+        return hr;
     }
 
     // Draws LIVE GPU-blurred frosted glass panel inside an exact rounded rectangle clip!
