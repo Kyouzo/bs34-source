@@ -291,6 +291,17 @@ struct BsUi {
     // Aim
     bool aim = false;
     bool aimSilent = false;
+    bool aimSilentV2 = false;
+    bool aimV1Visible = false;
+    bool aimV2Visible = false;
+    int  aimV1Bone = 0;      // raw 0..5 dropdown value
+    int  aimV2Bone = 0;
+    int  aimV1Priority = 0;  // raw 0..4 dropdown value
+    int  aimV2Priority = 0;
+    float aimV1Fov = 0.f;    // 0 = shared aim FOV
+    float aimV2Fov = 0.f;
+    int  aimV1HitChance = 100;
+    int  aimV2HitChance = 100;
     bool aimVisibleOnly = false;
     bool aimTeam = false;
     bool ignoreKnocked = false;

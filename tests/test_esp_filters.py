@@ -13,7 +13,10 @@ class EspFilterTests(unittest.TestCase):
         source = Path(os.environ.get('ESP_RUNTIME_SOURCE', Path(__file__).resolve().parents[1] / 'pyexec/bs_runtime.py'))
         names = {'_call_attr', '_entity_flag', '_normalize_team_id', '_team_id', '_is_vehicle',
                  '_is_combat', '_is_skill_object', '_ai_kind', '_check_faction_relation', '_local', '_max_hp',
-                 '_collect_space_entities', '_query_visible_entities', '_sample_target_motion', '_target_joint_indices', '_pick', '_pick_eid', '_options', '_flag'}
+                 '_collect_space_entities', '_query_visible_entities', '_sample_target_motion', '_target_joint_indices', '_pick', '_pick_eid', '_options', '_flag',
+                 '_cfg_u32', '_silent_v1_active', '_silent_v2_active', '_mode_fov_override', '_effective_fov',
+                 '_mode_visibility', '_bones_for_mode', '_priority_mode', '_priority_hp',
+                 '_effective_hit_chance', '_hit_chance_passes'}
         tree = ast.parse(source.read_text(encoding='utf-8-sig'))
         nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
         self.assertEqual({n.name for n in nodes}, names)
@@ -29,6 +32,8 @@ class EspFilterTests(unittest.TestCase):
                    'math': math, '_norm': lambda v: tuple(x / math.sqrt(sum(y*y for y in v)) for x in v),
                    'IDX_FLAGS': 3, 'IDX_OPTIONS': 17, 'IDX_TRACK_FOV': 10, 'OPT_TRACK_IGNORE_DOWNED': 2,
                    'OPT_TRACK_JOINTS_SET': 4, 'OPT_TRACK_HEAD': 256, 'OPT_TRACK_NECK': 512, 'OPT_TRACK_BODY': 1024,
+                   'IDX_PAD1': 38, 'IDX_PAD2': 39, 'OPT_RAY_REDIRECT': 1 << 5, 'OPT_SILENT_AIM_V2': 1 << 6,
+                   'random': __import__('random'),
                    'F_TRACK_MULTIPOINT': 1 << 24, 'F_TRACK_FACTION': 1 << 15, 'F_TRACK_OCCLUSION': 1 << 14,
                    '_line_of_sight_query': lambda *args: True,
                    '_sample_joint_transform': lambda *args: None,

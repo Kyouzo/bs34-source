@@ -154,41 +154,101 @@ namespace melora::menu
         else if (st.activeTab == 1)
         {
             // =================================================================
-            // TAB 1: AIM (aimbot + bones + recoil)
+            // TAB 1: AIM (aimbot + bones + recoil + per-mode silent settings)
             // =================================================================
-            float ly = body.y + 8.f, ry = body.y + 8.f;
+            constexpr float kRow = 44.f;
+            constexpr float kModeBlockH = 26.f + 5.f * kRow;
+            const float leftH = 52.f + 40.f + 8.f * kRow + 2.f * kRow + 8.f + kModeBlockH;
+            const float rightH = 52.f + kRow + 4.f * kRow + 10.f + 52.f + kRow + 12.f + kModeBlockH;
+            const float contentH = std::max(leftH, rightH) + 8.f;
+            const bool overBody = body.contains(inp.mx, inp.my);
+            st.scrollBy("aim_tab", (overBody && !ui::blocked(st)) ? -inp.wheelDelta * 48.f : 0.f,
+                        contentH, body.h);
+            const float scroll = st.scrollOffset("aim_tab", contentH, body.h);
 
-            ui::sectionHeaderToggle(r, st, inp, "aim_master", "Aimbot",
+            r.pushClip(body);
+            InputState tabInp = inp;
+            const bool dragging = inp.leftDown && !st.activeSliderId.empty();
+            if (!overBody && !dragging)
+            {
+                tabInp.mx = -1e6f;
+                tabInp.my = -1e6f;
+            }
+
+            float ly = body.y + 8.f - scroll, ry = body.y + 8.f - scroll;
+
+            ui::sectionHeaderToggle(r, st, tabInp, "aim_master", "Aimbot",
                                     "Move crosshair onto the target", b.aim, lx, ly, colW, alpha, false);
-            if (bindRow(r, st, inp, "Aim key", b.aimKey, b.aimBinding, lx, ly, colW, alpha))
+            if (bindRow(r, st, tabInp, "Aim key", b.aimKey, b.aimBinding, lx, ly, colW, alpha))
                 st.request(UiRequestKind::ArmAimKey);
             ly += 40.f;
-            ui::featureToggleRow(r, st, inp, "aim_toggle", "Toggle mode", b.aimToggle, lx, ly, colW, alpha);
-            ui::featureToggleRow(r, st, inp, "aim_silent", "Silent aim", b.aimSilent, lx, ly, colW, alpha);
-            ui::featureToggleRow(r, st, inp, "aim_visible", "Visible only", b.aimVisibleOnly, lx, ly, colW, alpha);
-            ui::featureToggleRow(r, st, inp, "aim_team", "Team check", b.aimTeam, lx, ly, colW, alpha);
-            ui::featureToggleRow(r, st, inp, "aim_knocked", "Ignore knocked", b.ignoreKnocked, lx, ly, colW, alpha);
-            ui::featureToggleRow(r, st, inp, "aim_predict", "Prediction", b.predict, lx, ly, colW, alpha);
-            ui::featureToggleRow(r, st, inp, "aim_human", "Humanize", b.humanize, lx, ly, colW, alpha);
-            ui::sliderRow(r, st, inp, "aim_human_s", "Humanize smooth", b.humanSmooth, 0.f, 1.f, "%.2f", "", lx, ly, colW, alpha, 178.f, 184.f);
-            ui::sliderRow(r, st, inp, "aim_human_a", "Humanize amount", b.humanizeAmt, 0.f, 2.f, "%.2f", "", lx, ly, colW, alpha, 178.f, 184.f);
+            ui::featureToggleRow(r, st, tabInp, "aim_toggle", "Toggle mode", b.aimToggle, lx, ly, colW, alpha);
+            ui::featureToggleRow(r, st, tabInp, "aim_silent", "Silent aim", b.aimSilent, lx, ly, colW, alpha);
+            ui::featureToggleRow(r, st, tabInp, "aim_silent_v2", "Silent aim v2", b.aimSilentV2, lx, ly, colW, alpha);
+            ui::featureToggleRow(r, st, tabInp, "aim_visible", "Visible only", b.aimVisibleOnly, lx, ly, colW, alpha);
+            ui::featureToggleRow(r, st, tabInp, "aim_team", "Team check", b.aimTeam, lx, ly, colW, alpha);
+            ui::featureToggleRow(r, st, tabInp, "aim_knocked", "Ignore knocked", b.ignoreKnocked, lx, ly, colW, alpha);
+            ui::featureToggleRow(r, st, tabInp, "aim_predict", "Prediction", b.predict, lx, ly, colW, alpha);
+            ui::featureToggleRow(r, st, tabInp, "aim_human", "Humanize", b.humanize, lx, ly, colW, alpha);
+            ui::sliderRow(r, st, tabInp, "aim_human_s", "Humanize smooth", b.humanSmooth, 0.f, 1.f, "%.2f", "", lx, ly, colW, alpha, 178.f, 184.f);
+            ui::sliderRow(r, st, tabInp, "aim_human_a", "Humanize amount", b.humanizeAmt, 0.f, 2.f, "%.2f", "", lx, ly, colW, alpha, 178.f, 184.f);
 
-            ui::sectionHeaderToggle(r, st, inp, "aim_tuning", "Targeting",
+            ui::sectionHeaderToggle(r, st, tabInp, "aim_tuning", "Targeting",
                                     "Field of view, speed, bones", b.fovCircle, rx, ry, colW, alpha, false);
-            ui::featureToggleRow(r, st, inp, "aim_fovc", "FOV circle", b.fovCircle, rx, ry, colW, alpha, false, &b.colFov);
-            ui::sliderRow(r, st, inp, "aim_fov", "FOV", b.aimFov, 1.f, 40.f, "%.1f", "deg", rx, ry, colW, alpha, 178.f, 184.f);
-            ui::sliderRow(r, st, inp, "aim_smooth", "Smooth", b.aimSmooth, 0.f, 1.f, "%.2f", "", rx, ry, colW, alpha, 178.f, 184.f);
-            ui::sliderRow(r, st, inp, "aim_range", "Max distance", b.aimMaxDist, 10.f, 1000.f, "%.0f", "m", rx, ry, colW, alpha, 178.f, 184.f);
+            ui::featureToggleRow(r, st, tabInp, "aim_fovc", "FOV circle", b.fovCircle, rx, ry, colW, alpha, false, &b.colFov);
+            ui::sliderRow(r, st, tabInp, "aim_fov", "FOV", b.aimFov, 1.f, 40.f, "%.1f", "deg", rx, ry, colW, alpha, 178.f, 184.f);
+            ui::sliderRow(r, st, tabInp, "aim_smooth", "Smooth", b.aimSmooth, 0.f, 1.f, "%.2f", "", rx, ry, colW, alpha, 178.f, 184.f);
+            ui::sliderRow(r, st, tabInp, "aim_range", "Max distance", b.aimMaxDist, 10.f, 1000.f, "%.0f", "m", rx, ry, colW, alpha, 178.f, 184.f);
             {
                 static const char *kBones[3] = {"Head", "Neck", "Body"};
                 std::vector<std::string> bones(kBones, kBones + 3);
-                ui::dropdownRow(r, st, inp, "aim_bone", "Target bone", b.boneSel, bones, rx, ry, colW, alpha, 178.f);
+                ui::dropdownRow(r, st, tabInp, "aim_bone", "Target bone", b.boneSel, bones, rx, ry, colW, alpha, 178.f);
             }
 
             ry += 10.f;
-            ui::sectionHeaderToggle(r, st, inp, "aim_recoil", "Recoil control",
+            ui::sectionHeaderToggle(r, st, tabInp, "aim_recoil", "Recoil control",
                                     "Counter the weapon kick", b.recoil, rx, ry, colW, alpha, false);
-            ui::sliderRow(r, st, inp, "rcs_amount", "RCS amount", b.humanizeAmt, 0.f, 2.f, "%.2f", "", rx, ry, colW, alpha, 178.f, 184.f);
+            ui::sliderRow(r, st, tabInp, "rcs_amount", "RCS amount", b.humanizeAmt, 0.f, 2.f, "%.2f", "", rx, ry, colW, alpha, 178.f, 184.f);
+
+            static const char *kModeBones[6] = {"Default", "Head", "Neck", "Body", "Multipoint", "Random"};
+            static const char *kModePrios[5] = {"Balanced", "Distance", "FOV / center", "Health", "Random"};
+            auto drawModeSettings = [&](const char *title, const char *prefix, float x, float &y,
+                                        bool &vis, int &bone, int &prio, float &fov, int &hit) {
+                r.drawText(title, {x, y, colW, 22.f}, th.textBright.withAlpha(alpha),
+                           Font::Body14Med, Align::Left);
+                y += 26.f;
+                ui::featureToggleRow(r, st, tabInp, std::string(prefix) + "_vis", "Check visibility",
+                                     vis, x, y, colW, alpha);
+                {
+                    std::vector<std::string> opts(kModeBones, kModeBones + 6);
+                    ui::dropdownRow(r, st, tabInp, std::string(prefix) + "_bone", "Target bone",
+                                    bone, opts, x, y, colW, alpha, 178.f);
+                }
+                {
+                    std::vector<std::string> opts(kModePrios, kModePrios + 5);
+                    ui::dropdownRow(r, st, tabInp, std::string(prefix) + "_prio", "Priority",
+                                    prio, opts, x, y, colW, alpha, 178.f);
+                }
+                if (ui::sliderRow(r, st, tabInp, std::string(prefix) + "_fov", "FOV (0 = shared)",
+                                  fov, 0.f, 40.f, "%.1f", "deg", x, y, colW, alpha, 178.f, 184.f))
+                {
+                    fov = std::clamp(std::round(fov * 4.f) / 4.f, 0.f, 40.f);
+                }
+                float hitVal = static_cast<float>(hit);
+                if (ui::sliderRow(r, st, tabInp, std::string(prefix) + "_hit", "Hit chance",
+                                  hitVal, 1.f, 100.f, "%.0f", "%", x, y, colW, alpha, 178.f, 184.f))
+                {
+                    hit = std::clamp(static_cast<int>(std::lround(hitVal)), 1, 100);
+                }
+            };
+
+            ly += 8.f;
+            drawModeSettings("Silent aim v1", "aim_v1", lx, ly,
+                             b.aimV1Visible, b.aimV1Bone, b.aimV1Priority, b.aimV1Fov, b.aimV1HitChance);
+            ry += 12.f;
+            drawModeSettings("Silent aim v2", "aim_v2", rx, ry,
+                             b.aimV2Visible, b.aimV2Bone, b.aimV2Priority, b.aimV2Fov, b.aimV2HitChance);
+            r.popClip();
         }
         else if (st.activeTab == 2)
         {

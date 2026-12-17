@@ -103,11 +103,15 @@ IDX_THEME_GUN = 33
 IDX_THEME_KNIFE = 34
 IDX_AUTO_THEME = 35
 IDX_COL_ARMOR = 36
+IDX_PAD0 = 37
+IDX_PAD1 = 38
+IDX_PAD2 = 39
 
 OPT_TRACK_TOGGLE = 1 << 0
 OPT_TRACK_IGNORE_DOWNED = 1 << 1
 OPT_TRACK_JOINTS_SET = 1 << 2
 OPT_RAY_REDIRECT = 1 << 5
+OPT_SILENT_AIM_V2 = 1 << 6
 OPT_TRACK_HEAD = 1 << 8
 OPT_TRACK_NECK = 1 << 9
 OPT_TRACK_BODY = 1 << 10
@@ -237,6 +241,8 @@ _impulse_grace = 0.0
 _impulse_hooks = None
 _ray_target = None
 _ray_hook = None
+_ray_start_hook = None
+_sa2_cache = {"time": 0.0, "target": None, "origin": None}
 _vis_cache = {}
 _melee_cache = {}
 _gather_cache = (0.0, None, None, [])
@@ -387,6 +393,142 @@ def _view_snap_smooth(cfg):
         return ((_options(cfg) >> 8) & 0xFF) / 100.0
     except Exception:
         return 0.0
+
+
+def _cfg_u32(cfg, index):
+    try:
+        return int(cfg[index]) & 0xFFFFFFFF
+    except Exception:
+        return 0
+
+
+def _silent_v1_active(cfg):
+    opts = _options(cfg)
+    return bool(opts & OPT_RAY_REDIRECT) and not bool(opts & OPT_SILENT_AIM_V2)
+
+
+def _silent_v2_active(cfg):
+    return bool(_options(cfg) & OPT_SILENT_AIM_V2)
+
+
+# Per-mode silent-aim settings live in reserved bits 16..31, pad[1] high bytes
+# and pad[2] high bytes. Zero fields keep the legacy shared behaviour.
+def _mode_fov_override(cfg, mode):
+    if mode == 1 and _silent_v1_active(cfg):
+        byte = (_cfg_u32(cfg, IDX_PAD1) >> 3) & 0xFF
+    elif mode == 2 and _silent_v2_active(cfg):
+        byte = (_cfg_u32(cfg, IDX_PAD1) >> 11) & 0xFF
+    else:
+        return None
+    if byte == 0:
+        return None
+    return max(4, min(160, byte)) / 4.0
+
+
+def _effective_fov(cfg, mode):
+    override = _mode_fov_override(cfg, mode)
+    if override is not None:
+        return override
+    return float(cfg[IDX_TRACK_FOV])
+
+
+def _mode_visibility(cfg, mode):
+    if mode == 1:
+        if _silent_v1_active(cfg):
+            code = (_options(cfg) >> 16) & 3
+            if code == 1:
+                return False
+            if code == 2:
+                return True
+        return _flag(cfg, F_TRACK_OCCLUSION)
+    if mode == 2:
+        if _silent_v2_active(cfg):
+            code = (_options(cfg) >> 18) & 3
+            if code == 1:
+                return False
+            if code == 2:
+                return True
+        return False
+    return _flag(cfg, F_TRACK_OCCLUSION)
+
+
+def _bones_for_mode(cfg, mode):
+    if mode == 1 and _silent_v1_active(cfg):
+        code = (_options(cfg) >> 20) & 7
+    elif mode == 2 and _silent_v2_active(cfg):
+        code = (_options(cfg) >> 23) & 7
+    else:
+        return None
+    if code == 1:
+        return (0,)
+    if code == 2:
+        return (1,)
+    if code == 3:
+        return (2,)
+    if code == 4:
+        return (0, 1, 2)
+    if code == 5:
+        bones = [0, 1, 2]
+        try:
+            random.shuffle(bones)
+        except Exception:
+            pass
+        return tuple(bones)
+    return None
+
+
+def _priority_mode(cfg, mode):
+    if mode == 1 and _silent_v1_active(cfg):
+        code = (_options(cfg) >> 26) & 7
+    elif mode == 2 and _silent_v2_active(cfg):
+        code = (_options(cfg) >> 29) & 7
+    else:
+        return 0
+    return code if code <= 4 else 0
+
+
+def _priority_hp(e):
+    for n in ("hp", "cur_hp", "health", "hp_value"):
+        try:
+            v = getattr(e, n, None)
+        except Exception:
+            continue
+        if v is None:
+            continue
+        try:
+            v = v() if callable(v) else v
+            if v is None:
+                continue
+            value = float(v)
+        except Exception:
+            continue
+        if math.isfinite(value):
+            return value
+    return math.inf
+
+
+def _effective_hit_chance(cfg, mode):
+    if mode == 1 and _silent_v1_active(cfg):
+        byte = (_cfg_u32(cfg, IDX_PAD2) >> 1) & 0xFF
+    elif mode == 2 and _silent_v2_active(cfg):
+        byte = (_cfg_u32(cfg, IDX_PAD2) >> 9) & 0xFF
+    else:
+        return 100.0
+    if byte == 0:
+        return 100.0
+    return float(max(1, min(100, byte)))
+
+
+def _hit_chance_passes(chance):
+    try:
+        chance = float(chance)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(chance) or chance <= 0.0:
+        return False
+    if chance >= 100.0:
+        return True
+    return random.random() * 100.0 < chance
 
 
 def _vec(v):
@@ -4027,6 +4169,9 @@ def _pick(
     force_head=False,
     preferred_eid=None,
 ):
+    fov_override = _mode_fov_override(cfg, 1)
+    if fov_override is not None:
+        fov = fov_override
     try:
         fov = float(fov)
         max_dist = float(max_dist)
@@ -4037,9 +4182,12 @@ def _pick(
         return None
     best_dot = math.cos(half_fov)
     team_ok = _flag(cfg, F_TRACK_FACTION)
-    vis_only = _flag(cfg, F_TRACK_OCCLUSION)
+    vis_only = _mode_visibility(cfg, 1)
+    priority = _priority_mode(cfg, 1)
     best, best_rank = None, None
-    bones = _target_joint_indices(cfg, bone, force_head)
+    bones = None if force_head else _bones_for_mode(cfg, 1)
+    if bones is None:
+        bones = _target_joint_indices(cfg, bone, force_head)
     for item in items:
         dist, e, eid, ht = item[0], item[1], item[2], item[3]
         is_team = item[11] if len(item) > 11 else False
@@ -4077,18 +4225,21 @@ def _pick(
         if point is None:
             continue
         tt, td, distance, dot = point
-        # Center alignment dominates; range breaks close choices without pulling to distant targets.
-        score = 0.85 * math.acos(dot) / half_fov + 0.15 * distance / max_dist
-        if preferred_eid is not None and str(eid) == str(preferred_eid):
-            score -= 0.06
-        # Switch out of allies/knocked targets before applying retention preference.
-        rank = (
-            bool(is_team) if check_team else False,
-            bool(is_dying),
-            score,
-            distance,
-            str(eid),
-        )
+        base = (bool(is_team) if check_team else False, bool(is_dying))
+        if priority == 1:
+            rank = base + (distance, str(eid))
+        elif priority == 2:
+            rank = base + (math.acos(dot), distance, str(eid))
+        elif priority == 3:
+            rank = base + (_priority_hp(e), distance, str(eid))
+        elif priority == 4:
+            rank = base + (random.random(), str(eid))
+        else:
+            # Center alignment dominates; range breaks close choices without pulling to distant targets.
+            score = 0.85 * math.acos(dot) / half_fov + 0.15 * distance / max_dist
+            if preferred_eid is not None and str(eid) == str(preferred_eid):
+                score -= 0.06
+            rank = base + (score, distance, str(eid))
         if best_rank is None or rank < best_rank:
             best_rank = rank
             best = (e, tt, td, dist, dot)
@@ -4102,7 +4253,7 @@ def _pick_eid(items, origin, cam_dir, eid, max_dist, cfg, bone, check_team):
         candidates,
         origin,
         cam_dir,
-        float(cfg[IDX_TRACK_FOV]),
+        _effective_fov(cfg, 1),
         max_dist,
         cfg,
         bone,
@@ -4660,11 +4811,238 @@ def _sync_impulse_damping(cfg, in_match):
         _sys_log("[sys:impulse] filter unavailable: " + traceback.format_exc())
 
 
+def _sa2_camera_origin(space):
+    cam = getattr(space, "camera", None) if space is not None else None
+    ec = getattr(cam, "engine_camera", None) if cam is not None else None
+    if ec is not None:
+        for holder in (getattr(ec, "node", None), ec):
+            if holder is None:
+                continue
+            for name in ("getWorldPosition", "getPosition3D", "WorldPosition"):
+                try:
+                    raw = getattr(holder, name, None)
+                    if raw is None:
+                        continue
+                    v = raw() if callable(raw) else raw
+                    t = _vec(v)
+                    if t is not None and all(math.isfinite(x) for x in t):
+                        return t
+                except Exception:
+                    pass
+    if cam is not None:
+        pl = getattr(cam, "placer", None)
+        if pl is not None:
+            for holder in (getattr(pl, "placer", None), pl):
+                if holder is None:
+                    continue
+                try:
+                    bp = getattr(holder, "BasePosition", None)
+                except Exception:
+                    bp = None
+                t = _vec(bp)
+                if t is not None and all(math.isfinite(x) for x in t):
+                    return (t[0], t[1] + 1.6, t[2])
+    c = _get_cam()
+    if c is not None:
+        try:
+            t = _vec(c.GetOrigin())
+            if t is not None and all(math.isfinite(x) for x in t):
+                return t
+        except Exception:
+            pass
+    return None
+
+
+def _sa2_screen_size():
+    try:
+        sz = gui.cocos_screen_size
+        w, h = float(sz[0]), float(sz[1])
+        if w > 0.0 and h > 0.0:
+            return w, h
+    except Exception:
+        pass
+    try:
+        if MUI is not None:
+            sz = MUI.GetScreenSize()
+            w, h = float(sz[0]), float(sz[1])
+            if w > 0.0 and h > 0.0:
+                return w, h
+    except Exception:
+        pass
+    return 1920.0, 1080.0
+
+
+def _sa2_screen_radius(cfg, sh):
+    # cfg stores aim_fov in degrees; convert to a pixel radius against the
+    # camera's vertical FOV so the pixel circle matches the configured cone.
+    try:
+        half = max(0.5, min(89.5, float(_effective_fov(cfg, 2)) * 0.5))
+    except Exception:
+        half = 4.0
+    cam_fov = 60.0
+    cam = _get_cam()
+    if cam is not None:
+        try:
+            v = float(getattr(cam, "FieldOfView", 0.0) or 0.0)
+            if 1.0 <= v <= 179.0:
+                cam_fov = v
+        except Exception:
+            pass
+    return (
+        math.tan(math.radians(half))
+        * (sh * 0.5)
+        / math.tan(math.radians(cam_fov * 0.5))
+    )
+
+
+def _sa2_find_target():
+    global _sa2_cache
+    cfg = _read_cfg()
+    now = time.time()
+    c = _sa2_cache
+    if now - c["time"] < 0.03:
+        return c["target"], c["origin"]
+    c["time"] = now
+    c["target"] = None
+    c["origin"] = None
+    try:
+        space = getattr(genv, "space", None)
+        if space is None:
+            sp_cls = globals().get("Space")
+            if sp_cls is None:
+                sp_cls = getattr(builtins, "Space", None)
+            if sp_cls is None:
+                try:
+                    from gclient.framework.entities.space import Space as sp_cls
+                except Exception:
+                    sp_cls = None
+            space = getattr(sp_cls, "_instance", None) if sp_cls is not None else None
+        if space is None:
+            return None, None
+        origin = _sa2_camera_origin(space)
+        if origin is None:
+            return None, None
+        c["origin"] = origin
+
+        ents = _collect_combat_entities(space)
+        if not ents:
+            return None, origin
+        sw, sh = _sa2_screen_size()
+        best_dist = _sa2_screen_radius(cfg, sh)
+        radius_sq = best_dist * best_dist
+        priority = _priority_mode(cfg, 2)
+        vischeck = _mode_visibility(cfg, 2)
+        bones = _bones_for_mode(cfg, 2)
+        fwd = None
+        cam = _get_cam()
+        if cam is not None:
+            try:
+                fwd = _norm(_vec(_cam_dir(cam)))
+            except Exception:
+                fwd = None
+        local_av, _lid, local_team, _lpos = _local()
+        local_key = (id(local_av), _normalize_team_id(local_team))
+        local_id = getattr(local_av, "id", None) if local_av is not None else None
+        best = None
+        best_rank = None
+        for e, meta in ents:
+            try:
+                if e is local_av or (
+                    local_id is not None and getattr(e, "id", None) == local_id
+                ):
+                    continue
+                if not meta[4] or not _alive(e):
+                    continue
+                if not _faction_cached(
+                    e, local_av, local_team, meta[6], meta[1], meta[2], local_key
+                ):
+                    continue
+                if bones is None:
+                    point = _sample_joint_transform(e, 0)
+                    if point is None:
+                        point = _sample_joint_transform(e, 2)
+                    bone = _vec(point)
+                    if bone is None or not all(math.isfinite(x) for x in bone):
+                        continue
+                else:
+                    bone = None
+                    for bone_index in bones:
+                        candidate = _vec(_sample_joint_transform(e, bone_index))
+                        if candidate is not None and all(
+                            math.isfinite(x) for x in candidate
+                        ):
+                            bone = candidate
+                            break
+                    if bone is None:
+                        continue
+                delta = _sub(bone, origin)
+                if fwd is not None and _dot(delta, fwd) <= 0.1:
+                    continue
+                dist3 = _len(delta)
+                if vischeck and not _line_of_sight_query(
+                    e, bone, dist3, max(dist3, 0.0)
+                ):
+                    continue
+                sp = _matrix_world_to_screen(bone)
+                if sp is None:
+                    continue
+                u, v = sp
+                dx = (u - 0.5) * sw
+                dy = (v - 0.5) * sh
+                ds = dx * dx + dy * dy
+                if ds >= radius_sq:
+                    continue
+                if priority == 1:
+                    rank = (dist3, ds)
+                elif priority == 3:
+                    rank = (_priority_hp(e), dist3, ds)
+                elif priority == 4:
+                    rank = (random.random(),)
+                else:
+                    rank = (ds,)
+                if best_rank is None or rank < best_rank:
+                    best_rank = rank
+                    best = bone
+            except Exception:
+                continue
+        c["target"] = best
+        return best, origin
+    except Exception:
+        return None, None
+
+
+def _query_silent_aim_v2(worker, native):
+    cfg = _read_cfg()
+    if (
+        not _flag(cfg, F_TRACK_VIEW)
+        or not _silent_v2_active(cfg)
+        or _flag(cfg, F_MENU_OPEN)
+        or bool(getattr(genv, "is_in_hall", True))
+        or getattr(worker, "caster", None) is not getattr(genv, "player", None)
+    ):
+        return native
+    target, origin = _sa2_find_target()
+    if target is None or origin is None:
+        return native
+    delta = _sub(target, origin)
+    distance = _len(delta)
+    if not math.isfinite(distance) or distance < 0.01:
+        return native
+    direction = _norm(delta)
+    if _len(direction) < 0.5:
+        return native
+    if not _hit_chance_passes(_effective_hit_chance(cfg, 2)):
+        return native
+    from MType import Vector3
+
+    return Vector3(*direction)
+
+
 def _query_corrected_ray(worker, native):
     cfg = _read_cfg()
     if (
         not _flag(cfg, F_TRACK_VIEW)
-        or not (_options(cfg) & OPT_RAY_REDIRECT)
+        or not _silent_v1_active(cfg)
         or _flag(cfg, F_MENU_OPEN)
         or bool(getattr(genv, "is_in_hall", True))
         or getattr(worker, "caster", None) is not getattr(genv, "player", None)
@@ -4697,37 +5075,87 @@ def _query_corrected_ray(worker, native):
     direction = _norm(delta)
     forward = _cam_dir(cam)
     if forward is None or _dot(_norm(forward), direction) < math.cos(
-        math.radians(float(cfg[IDX_TRACK_FOV]) * 0.5)
+        math.radians(_effective_fov(cfg, 1) * 0.5)
     ):
+        return native
+    if not _hit_chance_passes(_effective_hit_chance(cfg, 1)):
         return native
     from MType import Vector3
 
     return Vector3(*direction)
 
 
+def _sync_ray_start_hook(cls, mode="v2"):
+    global _ray_start_hook
+    if cls is None or mode != "v2":
+        if _ray_start_hook is not None:
+            old_cls, old_wrapper, old_original = _ray_start_hook
+            if getattr(old_cls, "GetShootStartPos", None) is old_wrapper:
+                old_cls.GetShootStartPos = old_original
+            _ray_start_hook = None
+        return
+    current = getattr(cls, "GetShootStartPos", None)
+    if (
+        _ray_start_hook is not None
+        and _ray_start_hook[0] is cls
+        and current is _ray_start_hook[1]
+    ):
+        return
+    if _ray_start_hook is not None:
+        old_cls, old_wrapper, old_original = _ray_start_hook
+        if getattr(old_cls, "GetShootStartPos", None) is old_wrapper:
+            old_cls.GetShootStartPos = old_original
+        _ray_start_hook = None
+        current = getattr(cls, "GetShootStartPos", None)
+    original = getattr(current, "_m_ray_start_orig", current)
+    code = getattr(original, "__code__", None)
+    if (
+        code is None
+        or code.co_argcount != 3
+        or code.co_varnames[:3] != ("self", "caster_position", "shoot_dir")
+    ):
+        return
+
+    def wrapper(worker, caster_position, shoot_dir):
+        return original(worker, caster_position, shoot_dir)
+
+    wrapper._m_ray_start_orig = original
+    cls.GetShootStartPos = wrapper
+    _ray_start_hook = (cls, wrapper, original)
+
+
 def _sync_ray_interceptor(cfg, in_match):
     global _ray_hook, _ray_target
-    enabled = (
-        in_match and _flag(cfg, F_TRACK_VIEW) and bool(_options(cfg) & OPT_RAY_REDIRECT)
-    )
+    opts = _options(cfg)
+    v1 = bool(opts & OPT_RAY_REDIRECT)
+    v2 = bool(opts & OPT_SILENT_AIM_V2)
+    enabled = in_match and _flag(cfg, F_TRACK_VIEW) and (v1 or v2)
     if not enabled:
         _ray_target = None
         if _ray_hook is not None:
-            cls, wrapper, original = _ray_hook
+            cls, wrapper, original, _mode = _ray_hook
             if getattr(cls, "GetShootDir", None) is wrapper:
                 cls.GetShootDir = original
             _ray_hook = None
+        _sync_ray_start_hook(None)
         return
+    mode = "v2" if v2 else "v1"
     module = sys.modules.get("gclient.gameplay.logic_base.spell.spell_core.gun_spell")
     cls = getattr(module, "SpellWorker", None)
+    _sync_ray_start_hook(cls if mode == "v2" else None)
     current = getattr(cls, "GetShootDir", None)
-    if _ray_hook is not None and current is _ray_hook[1]:
+    if (
+        _ray_hook is not None
+        and current is _ray_hook[1]
+        and _ray_hook[3] == mode
+    ):
         return
     if _ray_hook is not None:
-        old_cls, old_wrapper, old_original = _ray_hook
+        old_cls, old_wrapper, old_original, _old_mode = _ray_hook
         if getattr(old_cls, "GetShootDir", None) is old_wrapper:
             old_cls.GetShootDir = old_original
         _ray_hook = None
+        current = getattr(cls, "GetShootDir", None)
     original = getattr(current, "_m_ray_orig", current)
     code = getattr(original, "__code__", None)
     if (
@@ -4737,18 +5165,19 @@ def _sync_ray_interceptor(cfg, in_match):
         or "GetRayDirectionFromScreenPoint" not in code.co_names
     ):
         return
+    query = _query_silent_aim_v2 if mode == "v2" else _query_corrected_ray
 
     def wrapper(worker, shoot_pos):
         # Keep native scatter/heat bookkeeping before selecting this shot's direction.
         native = original(worker, shoot_pos)
         try:
-            return _query_corrected_ray(worker, native)
+            return query(worker, native)
         except Exception:
             return native
 
     wrapper._m_ray_orig = original
     cls.GetShootDir = wrapper
-    _ray_hook = (cls, wrapper, original)
+    _ray_hook = (cls, wrapper, original, mode)
 
 
 def _update_cam_trajectory(cfg, items, cam, origin, menu_open, dt=0.0166667):
@@ -4757,7 +5186,7 @@ def _update_cam_trajectory(cfg, items, cam, origin, menu_open, dt=0.0166667):
     global _track_eid, _track_eid_t
     global _ray_target
     _ray_target = None
-    redirect = bool(_options(cfg) & OPT_RAY_REDIRECT)
+    redirect = bool(_options(cfg) & (OPT_RAY_REDIRECT | OPT_SILENT_AIM_V2))
     now = time.time()
     track_key = int(cfg[IDX_TRACK_KEY])
     track_enabled = _flag(cfg, F_TRACK_VIEW)

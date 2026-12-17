@@ -821,13 +821,22 @@ static bool LoadCfg()
     c.flags &= ~F_AIM_MULTIPOINT;
     if (!std::isfinite(c.human_smooth) || c.human_smooth < 0.01f || c.human_smooth > 1.f)
         c.human_smooth = 0.5f;
-    if (c.pad[0] != CFG_UI_TAG || c.pad[1] > 4)
+    if (c.pad[0] != CFG_UI_TAG)
     {
         c.pad[0] = CFG_UI_TAG;
         c.pad[1] = 2;
         c.pad[2] = 0;
     }
-    c.pad[2] = c.pad[2] ? 1u : 0u;
+    else
+    {
+        if (Pad1Theme(c.pad[1]) > 4)
+            c.pad[1] = WithPad1Theme(c.pad[1], 2);
+        c.pad[1] = WithPad1FovByte(c.pad[1], 1, SanitizeFovByte(Pad1FovByte(c.pad[1], 1)));
+        c.pad[1] = WithPad1FovByte(c.pad[1], 2, SanitizeFovByte(Pad1FovByte(c.pad[1], 2)));
+        c.pad[2] = WithPad2Motion(c.pad[2], Pad2Motion(c.pad[2]));
+        c.pad[2] = WithPad2HitByte(c.pad[2], 1, SanitizeHitByte(Pad2HitByte(c.pad[2], 1)));
+        c.pad[2] = WithPad2HitByte(c.pad[2], 2, SanitizeHitByte(Pad2HitByte(c.pad[2], 2)));
+    }
     // Session commands must never be replayed when loading persistent preferences.
     c.flags = (c.flags & ~F_EXIT_CHEAT) | F_MENU_OPEN;
     c.apply_seq = c.apply_item = 0;
@@ -885,9 +894,10 @@ const char *ConfigurationStatus()
 
 static void ApplyMenuPreferences()
 {
-    const bool valid = g_cfg.pad[0] == CFG_UI_TAG && g_cfg.pad[1] <= 4;
-    CiyEUi::SetTheme(valid ? g_cfg.pad[1] : 2);
-    CiyEUi::ReducedMotion = valid && g_cfg.pad[2] != 0;
+    const bool valid = g_cfg.pad[0] == CFG_UI_TAG;
+    const uint32_t theme = Pad1Theme(g_cfg.pad[1]);
+    CiyEUi::SetTheme(valid && theme <= 4 ? static_cast<int>(theme) : 2);
+    CiyEUi::ReducedMotion = valid && Pad2Motion(g_cfg.pad[2]);
     CiyEUi::ApplyStyle();
 }
 

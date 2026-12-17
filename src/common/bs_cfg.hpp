@@ -2,6 +2,8 @@
 // Keep in sync with overlay.cpp's Cfg (do not reorder — it's serialized).
 #pragma once
 #include <cstdint>
+#include <algorithm>
+#include <cmath>
 
 #pragma pack(push, 1)
 struct Cfg {
@@ -92,6 +94,7 @@ inline constexpr uint32_t OPT_AIM_BONES_SET = 1u << 2;
 inline constexpr uint32_t OPT_ESP_RADAR = 1u << 3;
 inline constexpr uint32_t OPT_AIM_SILENT = 1u << 5;
 inline constexpr uint32_t OPT_FOV_COLOR_SET = 1u << 4;
+inline constexpr uint32_t OPT_AIM_SILENT_V2 = 1u << 6;
 inline constexpr uint32_t OPT_AIM_HEAD = 1u << 8;
 inline constexpr uint32_t OPT_AIM_NECK = 1u << 9;
 inline constexpr uint32_t OPT_AIM_BODY = 1u << 10;
@@ -106,6 +109,140 @@ inline constexpr uint32_t OPT_MOVE_TELEKILL = 1u << 15;
 inline constexpr uint32_t OPT_AIM_BONE_MASK = OPT_AIM_HEAD | OPT_AIM_NECK | OPT_AIM_BODY;
 static_assert((OPT_AIM_SILENT & (OPT_AIM_IGNORE_KNOCKED | OPT_AIM_BONES_SET | OPT_ESP_RADAR |
                                OPT_FOV_COLOR_SET | OPT_AIM_BONE_MASK)) == 0);
+static_assert((OPT_AIM_SILENT_V2 & (OPT_AIM_IGNORE_KNOCKED | OPT_AIM_BONES_SET | OPT_ESP_RADAR |
+                                  OPT_FOV_COLOR_SET | OPT_AIM_SILENT | OPT_AIM_BONE_MASK |
+                                  OPT_MOVE_FLY | OPT_MOVE_HIGHJUMP | OPT_MOVE_SPEED |
+                                  OPT_MOVE_TELEKILL)) == 0);
+
+// Per-mode silent-aim settings packed into reserved bits 16..31, pad[1] bits
+// 3..18 and pad[2] bits 1..16. Zero keeps the legacy shared behaviour.
+inline constexpr uint32_t MODE_VIS_SHIFT_V1 = 16;
+inline constexpr uint32_t MODE_VIS_SHIFT_V2 = 18;
+inline constexpr uint32_t MODE_VIS_MASK = 3u;
+inline constexpr uint32_t MODE_BONE_SHIFT_V1 = 20;
+inline constexpr uint32_t MODE_BONE_SHIFT_V2 = 23;
+inline constexpr uint32_t MODE_BONE_MASK = 7u;
+inline constexpr uint32_t MODE_PRIO_SHIFT_V1 = 26;
+inline constexpr uint32_t MODE_PRIO_SHIFT_V2 = 29;
+inline constexpr uint32_t MODE_PRIO_MASK = 7u;
+inline constexpr uint32_t MODE_PACKED_MASK = 0xFFFF0000u;
+static_assert(((MODE_VIS_MASK << MODE_VIS_SHIFT_V1) | (MODE_VIS_MASK << MODE_VIS_SHIFT_V2) |
+               (MODE_BONE_MASK << MODE_BONE_SHIFT_V1) | (MODE_BONE_MASK << MODE_BONE_SHIFT_V2) |
+               (MODE_PRIO_MASK << MODE_PRIO_SHIFT_V1) | (MODE_PRIO_MASK << MODE_PRIO_SHIFT_V2)) == MODE_PACKED_MASK);
+static_assert((MODE_PACKED_MASK & (OPT_AIM_IGNORE_KNOCKED | OPT_AIM_BONES_SET | OPT_ESP_RADAR |
+                                   OPT_FOV_COLOR_SET | OPT_AIM_SILENT | OPT_AIM_SILENT_V2 |
+                                   OPT_AIM_BONE_MASK | OPT_MOVE_FLY | OPT_MOVE_HIGHJUMP |
+                                   OPT_MOVE_SPEED | OPT_MOVE_TELEKILL)) == 0);
+
+inline uint32_t ModeVisCode(uint32_t reserved, int mode)
+{
+    const uint32_t shift = mode == 2 ? MODE_VIS_SHIFT_V2 : MODE_VIS_SHIFT_V1;
+    return (reserved >> shift) & MODE_VIS_MASK;
+}
+inline uint32_t WithModeVis(uint32_t reserved, int mode, uint32_t code)
+{
+    const uint32_t shift = mode == 2 ? MODE_VIS_SHIFT_V2 : MODE_VIS_SHIFT_V1;
+    reserved &= ~(MODE_VIS_MASK << shift);
+    return reserved | ((code & MODE_VIS_MASK) << shift);
+}
+inline uint32_t ModeBoneCode(uint32_t reserved, int mode)
+{
+    const uint32_t shift = mode == 2 ? MODE_BONE_SHIFT_V2 : MODE_BONE_SHIFT_V1;
+    return (reserved >> shift) & MODE_BONE_MASK;
+}
+inline uint32_t WithModeBone(uint32_t reserved, int mode, uint32_t code)
+{
+    const uint32_t shift = mode == 2 ? MODE_BONE_SHIFT_V2 : MODE_BONE_SHIFT_V1;
+    reserved &= ~(MODE_BONE_MASK << shift);
+    return reserved | ((code & MODE_BONE_MASK) << shift);
+}
+inline uint32_t ModePriorityCode(uint32_t reserved, int mode)
+{
+    const uint32_t shift = mode == 2 ? MODE_PRIO_SHIFT_V2 : MODE_PRIO_SHIFT_V1;
+    return (reserved >> shift) & MODE_PRIO_MASK;
+}
+inline uint32_t WithModePriority(uint32_t reserved, int mode, uint32_t code)
+{
+    const uint32_t shift = mode == 2 ? MODE_PRIO_SHIFT_V2 : MODE_PRIO_SHIFT_V1;
+    reserved &= ~(MODE_PRIO_MASK << shift);
+    return reserved | ((code & MODE_PRIO_MASK) << shift);
+}
+inline uint32_t WithModeField(uint32_t reserved, int mode, uint32_t vis, uint32_t bone, uint32_t prio)
+{
+    reserved = WithModeVis(reserved, mode, vis);
+    reserved = WithModeBone(reserved, mode, bone);
+    return WithModePriority(reserved, mode, prio);
+}
+
+inline constexpr uint32_t PAD1_THEME_MASK = 0x7u;
+inline constexpr uint32_t PAD1_FOV_V1_SHIFT = 3;
+inline constexpr uint32_t PAD1_FOV_V2_SHIFT = 11;
+inline constexpr uint32_t PAD_FOV_MASK = 0xFFu;
+inline constexpr uint32_t PAD2_MOTION_BIT = 1u << 0;
+inline constexpr uint32_t PAD2_HIT_V1_SHIFT = 1;
+inline constexpr uint32_t PAD2_HIT_V2_SHIFT = 9;
+inline constexpr uint32_t PAD_HIT_MASK = 0xFFu;
+static_assert((PAD_FOV_MASK << PAD1_FOV_V1_SHIFT) == 0x7F8u);
+static_assert((PAD_FOV_MASK << PAD1_FOV_V2_SHIFT) == 0x7F800u);
+static_assert((PAD_HIT_MASK << PAD2_HIT_V1_SHIFT) == 0x1FEu);
+static_assert((PAD_HIT_MASK << PAD2_HIT_V2_SHIFT) == 0x1FE00u);
+
+inline uint32_t Pad1Theme(uint32_t pad1) { return pad1 & PAD1_THEME_MASK; }
+inline uint32_t WithPad1Theme(uint32_t pad1, uint32_t theme)
+{
+    return (pad1 & ~PAD1_THEME_MASK) | (theme & PAD1_THEME_MASK);
+}
+inline uint32_t Pad1FovByte(uint32_t pad1, int mode)
+{
+    const uint32_t shift = mode == 2 ? PAD1_FOV_V2_SHIFT : PAD1_FOV_V1_SHIFT;
+    return (pad1 >> shift) & PAD_FOV_MASK;
+}
+inline uint32_t WithPad1FovByte(uint32_t pad1, int mode, uint32_t byte)
+{
+    const uint32_t shift = mode == 2 ? PAD1_FOV_V2_SHIFT : PAD1_FOV_V1_SHIFT;
+    pad1 &= ~(PAD_FOV_MASK << shift);
+    return pad1 | ((byte & PAD_FOV_MASK) << shift);
+}
+inline bool Pad2Motion(uint32_t pad2) { return (pad2 & PAD2_MOTION_BIT) != 0; }
+inline uint32_t WithPad2Motion(uint32_t pad2, bool motion)
+{
+    return motion ? (pad2 | PAD2_MOTION_BIT) : (pad2 & ~PAD2_MOTION_BIT);
+}
+inline uint32_t Pad2HitByte(uint32_t pad2, int mode)
+{
+    const uint32_t shift = mode == 2 ? PAD2_HIT_V2_SHIFT : PAD2_HIT_V1_SHIFT;
+    return (pad2 >> shift) & PAD_HIT_MASK;
+}
+inline uint32_t WithPad2HitByte(uint32_t pad2, int mode, uint32_t byte)
+{
+    const uint32_t shift = mode == 2 ? PAD2_HIT_V2_SHIFT : PAD2_HIT_V1_SHIFT;
+    pad2 &= ~(PAD_HIT_MASK << shift);
+    return pad2 | ((byte & PAD_HIT_MASK) << shift);
+}
+
+// FOV override byte: 0 = legacy shared FOV, otherwise quarter degrees in 4..160.
+inline uint32_t EncodeFovOverrideByte(float fov)
+{
+    if (!(fov > 0.f) || !std::isfinite(fov))
+        return 0;
+    const float clamped = std::clamp(fov, 1.f, 40.f);
+    return static_cast<uint32_t>(std::lround(clamped * 4.f)) & PAD_FOV_MASK;
+}
+inline float DecodeFovOverrideByte(uint32_t byte)
+{
+    const uint32_t clamped = std::clamp(byte, 4u, 160u);
+    return static_cast<float>(clamped) / 4.f;
+}
+inline uint32_t SanitizeFovByte(uint32_t byte)
+{
+    if (byte == 0 || byte >= 4u)
+        return std::min(byte, 160u);
+    return 0u;
+}
+inline uint32_t SanitizeHitByte(uint32_t byte)
+{
+    return std::min(byte, 100u);
+}
 
 extern Cfg  g_cfg;
 extern bool g_cfg_dirty;

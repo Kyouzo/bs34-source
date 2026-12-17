@@ -84,10 +84,122 @@ pub mod opt {
     pub const ESP_RADAR: u32 = 1 << 3;
     pub const FOV_COLOR_SET: u32 = 1 << 4;
     pub const AIM_SILENT: u32 = 1 << 5;
+    pub const AIM_SILENT_V2: u32 = 1 << 6;
     pub const AIM_HEAD: u32 = 1 << 8;
     pub const AIM_NECK: u32 = 1 << 9;
     pub const AIM_BODY: u32 = 1 << 10;
     pub const AIM_BONE_MASK: u32 = AIM_HEAD | AIM_NECK | AIM_BODY;
+}
+
+// Per-mode silent-aim settings packed into reserved bits 16..31, pad[1] bits
+// 3..18 and pad[2] bits 1..16. Mirrors src/common/bs_cfg.hpp.
+pub const MODE_VIS_SHIFT_V1: u32 = 16;
+pub const MODE_VIS_SHIFT_V2: u32 = 18;
+pub const MODE_VIS_MASK: u32 = 3;
+pub const MODE_BONE_SHIFT_V1: u32 = 20;
+pub const MODE_BONE_SHIFT_V2: u32 = 23;
+pub const MODE_BONE_MASK: u32 = 7;
+pub const MODE_PRIO_SHIFT_V1: u32 = 26;
+pub const MODE_PRIO_SHIFT_V2: u32 = 29;
+pub const MODE_PRIO_MASK: u32 = 7;
+pub const MODE_PACKED_MASK: u32 = 0xFFFF_0000;
+
+const _: () = assert!(
+    ((MODE_VIS_MASK << MODE_VIS_SHIFT_V1)
+        | (MODE_VIS_MASK << MODE_VIS_SHIFT_V2)
+        | (MODE_BONE_MASK << MODE_BONE_SHIFT_V1)
+        | (MODE_BONE_MASK << MODE_BONE_SHIFT_V2)
+        | (MODE_PRIO_MASK << MODE_PRIO_SHIFT_V1)
+        | (MODE_PRIO_MASK << MODE_PRIO_SHIFT_V2))
+        == MODE_PACKED_MASK
+);
+
+pub const PAD1_THEME_MASK: u32 = 0x7;
+pub const PAD1_FOV_V1_SHIFT: u32 = 3;
+pub const PAD1_FOV_V2_SHIFT: u32 = 11;
+pub const PAD_FOV_MASK: u32 = 0xFF;
+pub const PAD2_MOTION_BIT: u32 = 1;
+pub const PAD2_HIT_V1_SHIFT: u32 = 1;
+pub const PAD2_HIT_V2_SHIFT: u32 = 9;
+pub const PAD_HIT_MASK: u32 = 0xFF;
+
+fn mode_shift(shift_v1: u32, shift_v2: u32, mode: i32) -> u32 {
+    if mode == 2 {
+        shift_v2
+    } else {
+        shift_v1
+    }
+}
+pub fn mode_vis_code(reserved: u32, mode: i32) -> u32 {
+    (reserved >> mode_shift(MODE_VIS_SHIFT_V1, MODE_VIS_SHIFT_V2, mode)) & MODE_VIS_MASK
+}
+pub fn with_mode_vis(reserved: u32, mode: i32, code: u32) -> u32 {
+    let shift = mode_shift(MODE_VIS_SHIFT_V1, MODE_VIS_SHIFT_V2, mode);
+    (reserved & !(MODE_VIS_MASK << shift)) | ((code & MODE_VIS_MASK) << shift)
+}
+pub fn mode_bone_code(reserved: u32, mode: i32) -> u32 {
+    (reserved >> mode_shift(MODE_BONE_SHIFT_V1, MODE_BONE_SHIFT_V2, mode)) & MODE_BONE_MASK
+}
+pub fn with_mode_bone(reserved: u32, mode: i32, code: u32) -> u32 {
+    let shift = mode_shift(MODE_BONE_SHIFT_V1, MODE_BONE_SHIFT_V2, mode);
+    (reserved & !(MODE_BONE_MASK << shift)) | ((code & MODE_BONE_MASK) << shift)
+}
+pub fn mode_priority_code(reserved: u32, mode: i32) -> u32 {
+    (reserved >> mode_shift(MODE_PRIO_SHIFT_V1, MODE_PRIO_SHIFT_V2, mode)) & MODE_PRIO_MASK
+}
+pub fn with_mode_priority(reserved: u32, mode: i32, code: u32) -> u32 {
+    let shift = mode_shift(MODE_PRIO_SHIFT_V1, MODE_PRIO_SHIFT_V2, mode);
+    (reserved & !(MODE_PRIO_MASK << shift)) | ((code & MODE_PRIO_MASK) << shift)
+}
+pub fn pad1_theme(pad1: u32) -> u32 {
+    pad1 & PAD1_THEME_MASK
+}
+pub fn with_pad1_theme(pad1: u32, theme: u32) -> u32 {
+    (pad1 & !PAD1_THEME_MASK) | (theme & PAD1_THEME_MASK)
+}
+pub fn pad1_fov_byte(pad1: u32, mode: i32) -> u32 {
+    (pad1 >> mode_shift(PAD1_FOV_V1_SHIFT, PAD1_FOV_V2_SHIFT, mode)) & PAD_FOV_MASK
+}
+pub fn with_pad1_fov_byte(pad1: u32, mode: i32, byte: u32) -> u32 {
+    let shift = mode_shift(PAD1_FOV_V1_SHIFT, PAD1_FOV_V2_SHIFT, mode);
+    (pad1 & !(PAD_FOV_MASK << shift)) | ((byte & PAD_FOV_MASK) << shift)
+}
+pub fn pad2_motion(pad2: u32) -> bool {
+    (pad2 & PAD2_MOTION_BIT) != 0
+}
+pub fn with_pad2_motion(pad2: u32, motion: bool) -> u32 {
+    if motion {
+        pad2 | PAD2_MOTION_BIT
+    } else {
+        pad2 & !PAD2_MOTION_BIT
+    }
+}
+pub fn pad2_hit_byte(pad2: u32, mode: i32) -> u32 {
+    (pad2 >> mode_shift(PAD2_HIT_V1_SHIFT, PAD2_HIT_V2_SHIFT, mode)) & PAD_HIT_MASK
+}
+pub fn with_pad2_hit_byte(pad2: u32, mode: i32, byte: u32) -> u32 {
+    let shift = mode_shift(PAD2_HIT_V1_SHIFT, PAD2_HIT_V2_SHIFT, mode);
+    (pad2 & !(PAD_HIT_MASK << shift)) | ((byte & PAD_HIT_MASK) << shift)
+}
+pub fn encode_fov_override_byte(fov: f32) -> u32 {
+    if !(fov > 0.0) || !fov.is_finite() {
+        return 0;
+    }
+    let clamped = fov.clamp(1.0, 40.0);
+    ((clamped * 4.0).round() as u32) & PAD_FOV_MASK
+}
+pub fn decode_fov_override_byte(byte: u32) -> f32 {
+    byte.clamp(4, 160) as f32 / 4.0
+}
+pub fn sanitize_fov_byte(byte: u32) -> u32 {
+    if byte == 0 || byte >= 4 {
+        byte.min(160)
+    } else {
+        0
+    }
+}
+pub fn sanitize_hit_byte(byte: u32) -> u32 {
+    byte.min(100)
 }
 
 const fn rgba(r: u32, g: u32, b: u32, a: u32) -> u32 {
@@ -317,12 +429,29 @@ impl Cfg {
         if !finite_in(self.human_smooth, 0.01, 1.0) {
             self.human_smooth = 0.5;
         }
-        if self.pad[0] != CFG_UI_TAG || self.pad[1] > 4 {
+        if self.pad[0] != CFG_UI_TAG {
             self.pad[0] = CFG_UI_TAG;
             self.pad[1] = 2;
             self.pad[2] = 0;
+        } else {
+            let mut pad1 = self.pad[1];
+            if pad1_theme(pad1) > 4 {
+                pad1 = with_pad1_theme(pad1, 2);
+            }
+            for mode in 1..=2 {
+                let byte = sanitize_fov_byte(pad1_fov_byte(pad1, mode));
+                pad1 = with_pad1_fov_byte(pad1, mode, byte);
+            }
+            self.pad[1] = pad1;
+
+            let mut pad2 = self.pad[2];
+            pad2 = with_pad2_motion(pad2, pad2_motion(pad2));
+            for mode in 1..=2 {
+                let byte = sanitize_hit_byte(pad2_hit_byte(pad2, mode));
+                pad2 = with_pad2_hit_byte(pad2, mode, byte);
+            }
+            self.pad[2] = pad2;
         }
-        self.pad[2] = u32::from(self.pad[2] != 0);
         // Session commands must never be replayed when loading preferences.
         self.flags = (self.flags & !flags::EXIT_CHEAT) | flags::MENU_OPEN;
         self.apply_seq = 0;
@@ -1215,6 +1344,102 @@ mod tests {
         assert!(!cfg.has(flags::EXIT_CHEAT));
         assert!(cfg.has_opt(opt::AIM_BONES_SET));
         assert!(cfg.has_opt(opt::FOV_COLOR_SET));
+    }
+
+    #[test]
+    fn silent_aim_v2_bit_persists_through_sanitize() {
+        let mut cfg = Cfg::defaults();
+        assert!(!cfg.has_opt(opt::AIM_SILENT_V2));
+        assert!(cfg.set_opt(opt::AIM_SILENT_V2, true));
+        cfg.sanitize();
+        assert!(cfg.has_opt(opt::AIM_SILENT_V2));
+        assert!(cfg.set_opt(opt::AIM_SILENT_V2, false));
+        cfg.sanitize();
+        assert!(!cfg.has_opt(opt::AIM_SILENT_V2));
+    }
+
+    #[test]
+    fn packed_mode_settings_roundtrip_and_sanitize() {
+        let mut cfg = Cfg::defaults();
+        let default_pad1 = cfg.pad[1];
+        let default_pad2 = cfg.pad[2];
+        assert_eq!(default_pad1, 2);
+        assert_eq!(default_pad2, 0);
+        let mut reserved = cfg.reserved;
+        reserved = with_mode_vis(reserved, 1, 2);
+        reserved = with_mode_vis(reserved, 2, 1);
+        reserved = with_mode_bone(reserved, 1, 5);
+        reserved = with_mode_bone(reserved, 2, 3);
+        reserved = with_mode_priority(reserved, 1, 3);
+        reserved = with_mode_priority(reserved, 2, 4);
+        cfg.reserved = reserved;
+        let mut pad1 = with_pad1_theme(default_pad1, 3);
+        pad1 = with_pad1_fov_byte(pad1, 1, encode_fov_override_byte(15.5));
+        pad1 = with_pad1_fov_byte(pad1, 2, encode_fov_override_byte(6.25));
+        cfg.pad[1] = pad1;
+        let mut pad2 = with_pad2_motion(default_pad2, true);
+        pad2 = with_pad2_hit_byte(pad2, 1, 25);
+        pad2 = with_pad2_hit_byte(pad2, 2, 60);
+        cfg.pad[2] = pad2;
+
+        cfg.sanitize();
+        let bytes = cfg.to_bytes();
+        let back = Cfg::from_bytes(&bytes).expect("cfg bytes");
+        let back_reserved = back.reserved;
+        let back_pad1 = back.pad[1];
+        let back_pad2 = back.pad[2];
+        assert_eq!(back_reserved, reserved);
+        assert_eq!(back_pad1, pad1);
+        assert_eq!(back_pad2, pad2);
+        assert_eq!(pad1_theme(back_pad1), 3);
+        assert_eq!(pad1_fov_byte(back_pad1, 1), 62);
+        assert_eq!(pad1_fov_byte(back_pad1, 2), 25);
+        assert_eq!(decode_fov_override_byte(pad1_fov_byte(back_pad1, 1)), 15.5);
+        assert_eq!(decode_fov_override_byte(pad1_fov_byte(back_pad1, 2)), 6.25);
+        assert!(pad2_motion(back_pad2));
+        assert_eq!(pad2_hit_byte(back_pad2, 1), 25);
+        assert_eq!(pad2_hit_byte(back_pad2, 2), 60);
+        assert_eq!(mode_vis_code(back_reserved, 1), 2);
+        assert_eq!(mode_vis_code(back_reserved, 2), 1);
+        assert_eq!(mode_bone_code(back_reserved, 1), 5);
+        assert_eq!(mode_bone_code(back_reserved, 2), 3);
+        assert_eq!(mode_priority_code(back_reserved, 1), 3);
+        assert_eq!(mode_priority_code(back_reserved, 2), 4);
+
+        // Invalid theme is repaired without touching packed FOV bytes.
+        let mut bad = back;
+        bad.pad[1] = with_pad1_theme(bad.pad[1], 7);
+        bad.sanitize();
+        let bad_pad1 = bad.pad[1];
+        assert_eq!(pad1_theme(bad_pad1), 2);
+        assert_eq!(pad1_fov_byte(bad_pad1, 1), 62);
+        assert_eq!(pad1_fov_byte(bad_pad1, 2), 25);
+
+        // FOV bytes below 4 clear to legacy; above 160 clamp; hit above 100 clamps.
+        let mut bad = back;
+        bad.pad[1] = with_pad1_fov_byte(bad.pad[1], 1, 1);
+        bad.pad[1] = with_pad1_fov_byte(bad.pad[1], 2, 200);
+        bad.pad[2] = with_pad2_hit_byte(bad.pad[2], 1, 150);
+        bad.pad[2] = with_pad2_hit_byte(bad.pad[2], 2, 0);
+        bad.sanitize();
+        let bad_pad1 = bad.pad[1];
+        let bad_pad2 = bad.pad[2];
+        let bad_reserved = bad.reserved;
+        assert_eq!(pad1_fov_byte(bad_pad1, 1), 0);
+        assert_eq!(pad1_fov_byte(bad_pad1, 2), 160);
+        assert_eq!(pad2_hit_byte(bad_pad2, 1), 100);
+        assert_eq!(pad2_hit_byte(bad_pad2, 2), 0);
+        assert_eq!(bad_reserved, reserved);
+        assert_eq!(pad1_theme(bad_pad1), 3);
+
+        // Tag mismatch resets all pad bytes and keeps reserved mode bits.
+        let mut foreign = back;
+        foreign.pad[0] = 0x1234_5678;
+        foreign.sanitize();
+        let foreign_pad = foreign.pad;
+        let foreign_reserved = foreign.reserved;
+        assert_eq!(foreign_pad, [CFG_UI_TAG, 2, 0]);
+        assert_eq!(foreign_reserved, reserved);
     }
 
     #[test]

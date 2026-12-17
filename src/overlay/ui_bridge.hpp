@@ -165,8 +165,9 @@ inline void ApplyThemeNow()
 {
     if (!g_ui)
         return;
-    const bool valid = g_cfg.pad[0] == CFG_UI_TAG && g_cfg.pad[1] <= 4;
-    const int idx = valid ? static_cast<int>(g_cfg.pad[1]) : 2;
+    const uint32_t theme = Pad1Theme(g_cfg.pad[1]);
+    const bool valid = g_cfg.pad[0] == CFG_UI_TAG && theme <= 4;
+    const int idx = valid ? static_cast<int>(theme) : 2;
     static const uint32_t kAccent[5] = {0xA855F7u, 0xF43F5Eu, 0x38BDF8u, 0x34D399u, 0xE2E8F0u};
 
     AppState &st = g_ui->st;
@@ -193,6 +194,43 @@ inline void SetOpt(uint32_t f, bool on)
     g_cfg.reserved = on ? (g_cfg.reserved | f) : (g_cfg.reserved & ~f);
     if (g_cfg.reserved != prev)
         g_cfg_dirty = true;
+}
+
+// v2 overrides v1 when both silent bits are set.
+inline bool SilentV1Active()
+{
+    return HasOpt(OPT_AIM_SILENT) && !HasOpt(OPT_AIM_SILENT_V2);
+}
+inline bool SilentV2Active()
+{
+    return HasOpt(OPT_AIM_SILENT_V2);
+}
+
+// Effective per-mode vischeck for the current config. Mode 1 falls back to
+// the shared F_AIM_VISIBLE flag; mode 2 legacy has no visibility check.
+inline bool EffectiveModeVisibility(int mode)
+{
+    if (mode == 1)
+    {
+        if (SilentV1Active())
+        {
+            const uint32_t code = ModeVisCode(g_cfg.reserved, 1);
+            if (code == 1)
+                return false;
+            if (code == 2)
+                return true;
+        }
+        return Has(F_AIM_VISIBLE);
+    }
+    if (SilentV2Active())
+    {
+        const uint32_t code = ModeVisCode(g_cfg.reserved, 2);
+        if (code == 1)
+            return false;
+        if (code == 2)
+            return true;
+    }
+    return false;
 }
 
 inline void UiSyncFromCfg(bool first)
@@ -245,6 +283,29 @@ inline void UiSyncFromCfg(bool first)
 
     b.aim = Has(F_AIM);
     b.aimSilent = HasOpt(OPT_AIM_SILENT);
+    b.aimSilentV2 = HasOpt(OPT_AIM_SILENT_V2);
+    b.aimV1Visible = EffectiveModeVisibility(1);
+    b.aimV2Visible = EffectiveModeVisibility(2);
+    {
+        const uint32_t bone1 = ModeBoneCode(g_cfg.reserved, 1);
+        const uint32_t bone2 = ModeBoneCode(g_cfg.reserved, 2);
+        b.aimV1Bone = bone1 <= 5 ? static_cast<int>(bone1) : 0;
+        b.aimV2Bone = bone2 <= 5 ? static_cast<int>(bone2) : 0;
+        const uint32_t prio1 = ModePriorityCode(g_cfg.reserved, 1);
+        const uint32_t prio2 = ModePriorityCode(g_cfg.reserved, 2);
+        b.aimV1Priority = prio1 <= 4 ? static_cast<int>(prio1) : 0;
+        b.aimV2Priority = prio2 <= 4 ? static_cast<int>(prio2) : 0;
+    }
+    {
+        const uint32_t fov1 = Pad1FovByte(g_cfg.pad[1], 1);
+        const uint32_t fov2 = Pad1FovByte(g_cfg.pad[1], 2);
+        b.aimV1Fov = fov1 ? DecodeFovOverrideByte(fov1) : 0.f;
+        b.aimV2Fov = fov2 ? DecodeFovOverrideByte(fov2) : 0.f;
+        const uint32_t hit1 = Pad2HitByte(g_cfg.pad[2], 1);
+        const uint32_t hit2 = Pad2HitByte(g_cfg.pad[2], 2);
+        b.aimV1HitChance = hit1 ? static_cast<int>(std::clamp(hit1, 1u, 100u)) : 100;
+        b.aimV2HitChance = hit2 ? static_cast<int>(std::clamp(hit2, 1u, 100u)) : 100;
+    }
     b.aimVisibleOnly = Has(F_AIM_VISIBLE);
     b.aimTeam = Has(F_AIM_TEAM);
     b.ignoreKnocked = HasOpt(OPT_AIM_IGNORE_KNOCKED);
@@ -269,8 +330,12 @@ inline void UiSyncFromCfg(bool first)
     b.blockReport = Has(F_BLOCK_REPORT);
     b.unlockEffects = Has(F_UNLOCK_EFFECTS);
     b.forceKillFx = Has(F_FORCE_KILLFX);
-    b.themeIdx = (g_cfg.pad[0] == CFG_UI_TAG && g_cfg.pad[1] <= 4) ? static_cast<int>(g_cfg.pad[1]) : 2;
-    b.reducedMotion = (g_cfg.pad[0] == CFG_UI_TAG) && g_cfg.pad[2] != 0;
+    {
+        const bool validTag = g_cfg.pad[0] == CFG_UI_TAG;
+        const uint32_t theme = Pad1Theme(g_cfg.pad[1]);
+        b.themeIdx = validTag && theme <= 4 ? static_cast<int>(theme) : 2;
+        b.reducedMotion = validTag && Pad2Motion(g_cfg.pad[2]);
+    }
 
     b.aimBinding = g_bind_slot == 1;
     b.menuBinding = g_bind_slot == 3;
@@ -372,6 +437,7 @@ inline void UiSyncToCfg()
 
     SetF(F_AIM, b.aim);
     SetOpt(OPT_AIM_SILENT, b.aimSilent);
+    SetOpt(OPT_AIM_SILENT_V2, b.aimSilentV2);
     SetF(F_AIM_VISIBLE, b.aimVisibleOnly);
     SetF(F_AIM_TEAM, b.aimTeam);
     SetOpt(OPT_AIM_IGNORE_KNOCKED, b.ignoreKnocked);
@@ -405,6 +471,110 @@ inline void UiSyncToCfg()
     SetF32(g_cfg.human_smooth, std::clamp(b.humanSmooth, 0.f, 1.f));
     SetF32(g_cfg.humanize, std::clamp(b.humanizeAmt, 0.f, 2.f));
 
+    {
+        // Per-mode silent settings. Write only when the mirror differs from
+        // the effective decoded value so untouched legacy configs stay byte-identical.
+        const bool vis1 = b.aimV1Visible;
+        if (vis1 != EffectiveModeVisibility(1))
+        {
+            const uint32_t next = WithModeVis(g_cfg.reserved, 1, vis1 ? 2u : 1u);
+            if (next != g_cfg.reserved)
+            {
+                g_cfg.reserved = next;
+                g_cfg_dirty = true;
+            }
+        }
+        const bool vis2 = b.aimV2Visible;
+        if (vis2 != EffectiveModeVisibility(2))
+        {
+            const uint32_t next = WithModeVis(g_cfg.reserved, 2, vis2 ? 2u : 1u);
+            if (next != g_cfg.reserved)
+            {
+                g_cfg.reserved = next;
+                g_cfg_dirty = true;
+            }
+        }
+        const uint32_t bone1 = static_cast<uint32_t>(std::clamp(b.aimV1Bone, 0, 5));
+        const uint32_t curBone1 = ModeBoneCode(g_cfg.reserved, 1);
+        if (bone1 != (curBone1 <= 5 ? curBone1 : 0u))
+        {
+            const uint32_t next = WithModeBone(g_cfg.reserved, 1, bone1);
+            if (next != g_cfg.reserved)
+            {
+                g_cfg.reserved = next;
+                g_cfg_dirty = true;
+            }
+        }
+        const uint32_t bone2 = static_cast<uint32_t>(std::clamp(b.aimV2Bone, 0, 5));
+        const uint32_t curBone2 = ModeBoneCode(g_cfg.reserved, 2);
+        if (bone2 != (curBone2 <= 5 ? curBone2 : 0u))
+        {
+            const uint32_t next = WithModeBone(g_cfg.reserved, 2, bone2);
+            if (next != g_cfg.reserved)
+            {
+                g_cfg.reserved = next;
+                g_cfg_dirty = true;
+            }
+        }
+        const uint32_t prio1 = static_cast<uint32_t>(std::clamp(b.aimV1Priority, 0, 4));
+        const uint32_t curPrio1 = ModePriorityCode(g_cfg.reserved, 1);
+        if (prio1 != (curPrio1 <= 4 ? curPrio1 : 0u))
+        {
+            const uint32_t next = WithModePriority(g_cfg.reserved, 1, prio1);
+            if (next != g_cfg.reserved)
+            {
+                g_cfg.reserved = next;
+                g_cfg_dirty = true;
+            }
+        }
+        const uint32_t prio2 = static_cast<uint32_t>(std::clamp(b.aimV2Priority, 0, 4));
+        const uint32_t curPrio2 = ModePriorityCode(g_cfg.reserved, 2);
+        if (prio2 != (curPrio2 <= 4 ? curPrio2 : 0u))
+        {
+            const uint32_t next = WithModePriority(g_cfg.reserved, 2, prio2);
+            if (next != g_cfg.reserved)
+            {
+                g_cfg.reserved = next;
+                g_cfg_dirty = true;
+            }
+        }
+        for (int mode = 1; mode <= 2; ++mode)
+        {
+            const float wantedFov = std::clamp(mode == 1 ? b.aimV1Fov : b.aimV2Fov, 0.f, 40.f);
+            const uint32_t byte = Pad1FovByte(g_cfg.pad[1], mode);
+            const float currentFov = byte ? DecodeFovOverrideByte(byte) : 0.f;
+            uint32_t nextPad1 = g_cfg.pad[1];
+            if (wantedFov <= 0.f)
+            {
+                if (byte != 0)
+                    nextPad1 = WithPad1FovByte(nextPad1, mode, 0);
+            }
+            else if (std::fabs(wantedFov - currentFov) >= 0.001f)
+            {
+                nextPad1 = WithPad1FovByte(nextPad1, mode, EncodeFovOverrideByte(wantedFov));
+            }
+            if (nextPad1 != g_cfg.pad[1])
+            {
+                g_cfg.pad[1] = nextPad1;
+                g_cfg_dirty = true;
+            }
+
+            const int wantedHit = std::clamp(mode == 1 ? b.aimV1HitChance : b.aimV2HitChance, 1, 100);
+            const uint32_t hitByte = Pad2HitByte(g_cfg.pad[2], mode);
+            const int currentHit = hitByte ? static_cast<int>(std::clamp(hitByte, 1u, 100u)) : 100;
+            if (wantedHit != currentHit)
+            {
+                const uint32_t encoded = wantedHit >= 100 ? 0u : static_cast<uint32_t>(wantedHit);
+                const uint32_t nextPad2 = WithPad2HitByte(g_cfg.pad[2], mode, encoded);
+                if (nextPad2 != g_cfg.pad[2])
+                {
+                    g_cfg.pad[2] = nextPad2;
+                    g_cfg_dirty = true;
+                }
+            }
+        }
+    }
+
     if (b.aimToggle != OptAimToggle())
         SetOptAimToggle(b.aimToggle);
 
@@ -435,18 +605,23 @@ inline void UiSyncToCfg()
         prefsChanged = true;
     }
     const uint32_t theme = static_cast<uint32_t>(std::clamp(b.themeIdx, 0, 4));
-    if (g_cfg.pad[1] != theme)
     {
-        g_cfg.pad[1] = theme;
-        g_cfg_dirty = true;
-        prefsChanged = true;
+        const uint32_t next = WithPad1Theme(g_cfg.pad[1], theme);
+        if (next != g_cfg.pad[1])
+        {
+            g_cfg.pad[1] = next;
+            g_cfg_dirty = true;
+            prefsChanged = true;
+        }
     }
-    const uint32_t motion = b.reducedMotion ? 1u : 0u;
-    if (g_cfg.pad[2] != motion)
     {
-        g_cfg.pad[2] = motion;
-        g_cfg_dirty = true;
-        prefsChanged = true;
+        const uint32_t next = WithPad2Motion(g_cfg.pad[2], b.reducedMotion);
+        if (next != g_cfg.pad[2])
+        {
+            g_cfg.pad[2] = next;
+            g_cfg_dirty = true;
+            prefsChanged = true;
+        }
     }
     if (prefsChanged)
         ApplyMenuPreferences();

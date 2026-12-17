@@ -29,7 +29,7 @@ class PredictionTests(unittest.TestCase):
                    '_local': lambda: (object(), None, None, None), '_current_case': lambda e: self.case,
                    'IDX_FLAGS': 3, 'F_TRACK_LEAD': 1 << 18, 'IDX_TRACK_SMOOTH': 11,
                    'IDX_TRACK_KEY': 7, 'IDX_TRACK_JOINT': 15, 'IDX_TRACK_MAX_DIST': 12, 'IDX_TRACK_FOV': 10,
-                   'F_TRACK_VIEW': 1 << 13, 'OPT_RAY_REDIRECT': 1 << 5,
+                   'F_TRACK_VIEW': 1 << 13, 'OPT_RAY_REDIRECT': 1 << 5, 'OPT_SILENT_AIM_V2': 1 << 6,
                    '_options': lambda cfg: cfg[17]}
         exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), self.ns)
         self.cfg = [0] * 40
